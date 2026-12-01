@@ -2,7 +2,7 @@
 // @name         TikTok B-roll
 // @namespace    https://nimpetperso-stack.github.io/tiktok-broll/
 // @description  Sélectionne des vidéos TikTok et découpe-les directement sur l'iPad (sans serveur).
-// @version      2.0.0
+// @version      2.0.1
 // @match        https://www.tiktok.com/*
 // @match        https://m.tiktok.com/*
 // @grant        GM.xmlHttpRequest
@@ -105,14 +105,20 @@
   const gmXhr = (typeof GM !== "undefined" && GM.xmlHttpRequest) ? GM.xmlHttpRequest.bind(GM)
     : (typeof GM_xmlhttpRequest !== "undefined" ? GM_xmlhttpRequest : null);
 
+  const PERMISSION_HINT = "Réglages > Apps > Safari > Extensions > Userscripts : mets « Autres sites web » sur Autoriser.";
+
+  // Promesse autour de GM.xmlHttpRequest. Dans Userscripts (quoid), GM.xmlHttpRequest renvoie une
+  // promesse résolue à `onloadend` (même en cas d'erreur) : on se fie donc uniquement aux handlers.
   function gmRequest(opts) {
     return new Promise((resolve, reject) => {
-      if (!gmXhr) return reject(new Error("GM.xmlHttpRequest indisponible"));
+      if (!gmXhr) return reject(new Error("GM.xmlHttpRequest indisponible (ajoute @grant GM.xmlHttpRequest)"));
+      let host = "?";
+      try { host = new URL(opts.url).hostname; } catch {}
       const p = gmXhr({
         ...opts,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r) : reject(new Error("HTTP " + r.status))),
-        onerror: () => reject(new Error("Erreur réseau")),
-        ontimeout: () => reject(new Error("Délai dépassé"))
+        onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r) : reject(new Error(`HTTP ${r.status} (${host})`))),
+        onerror: () => reject(new Error(`requête vers ${host} bloquée. ${PERMISSION_HINT}`)),
+        ontimeout: () => reject(new Error(`délai dépassé (${host})`))
       });
       if (p && typeof p.catch === "function") p.catch(reject);
     });
@@ -120,7 +126,9 @@
 
   async function toArrayBuffer(resp) {
     if (resp instanceof ArrayBuffer) return resp;
+    if (ArrayBuffer.isView(resp)) return resp.buffer.slice(resp.byteOffset, resp.byteOffset + resp.byteLength);
     if (resp && typeof resp.arrayBuffer === "function") return resp.arrayBuffer();
+    if (Array.isArray(resp)) return new Uint8Array(resp).buffer;
     if (typeof resp === "string") { // binaire en chaîne (vieux gestionnaires)
       const u = new Uint8Array(resp.length);
       for (let i = 0; i < resp.length; i++) u[i] = resp.charCodeAt(i) & 0xff;
@@ -129,27 +137,66 @@
     return null;
   }
 
-  async function downloadVideo(urls) {
+  const MIN_VIDEO_BYTES = 50000;
+  // Userscripts fait transiter les réponses binaires entre son background et la page sous forme
+  // de tableau de nombres : on télécharge donc par morceaux (Range) pour rester léger sur iPad.
+  const CHUNK = 2 * 1024 * 1024;
+
+  async function gmDownloadChunked(url, onProgress) {
+    const parts = [];
+    let offset = 0;
+    let total = Infinity;
+    while (offset < total) {
+      const end = Math.min(offset + CHUNK, total) - 1;
+      const r = await gmRequest({
+        method: "GET", url, responseType: "arraybuffer", timeout: 120000,
+        headers: { Range: `bytes=${offset}-${end}` }
+      });
+      const buf = await toArrayBuffer(r.response);
+      if (!buf || !buf.byteLength) break;
+      if (r.status === 200) return buf; // le serveur ignore Range : fichier complet reçu
+      const m = /content-range:\s*bytes\s+\d+-\d+\/(\d+)/i.exec(r.responseHeaders || "");
+      if (m) total = Number(m[1]);
+      parts.push(new Uint8Array(buf));
+      offset += buf.byteLength;
+      if (!m && buf.byteLength < CHUNK) break; // dernier morceau sans taille connue
+      if (onProgress && isFinite(total)) onProgress(offset / total);
+    }
+    const out = new Uint8Array(offset);
+    let p = 0;
+    for (const part of parts) { out.set(part, p); p += part.byteLength; }
+    return out.buffer;
+  }
+
+  async function downloadVideo(urls, onProgress) {
     let lastErr;
     for (const url of urls) {
+      // 1) fetch direct depuis la page (rapide, cookies TikTok inclus) si le CDN l'autorise (CORS)
       try {
-        const r = await gmRequest({
-          method: "GET", url, responseType: "arraybuffer", timeout: 120000,
-          headers: { Referer: "https://www.tiktok.com/" }
-        });
-        const buf = await toArrayBuffer(r.response);
-        if (buf && buf.byteLength > 50000) return buf;
-        lastErr = new Error("Fichier vide");
-      } catch (e) { lastErr = e; }
-      try { // secours : fetch de la page (cookies TikTok inclus)
-        const r = await fetch(url, { credentials: "include", referrer: "https://www.tiktok.com/" });
+        const r = await fetch(url, { credentials: "include" });
         if (r.ok) {
           const buf = await r.arrayBuffer();
-          if (buf.byteLength > 50000) return buf;
+          if (buf.byteLength > MIN_VIDEO_BYTES) return buf;
         }
-      } catch (e) { lastErr = lastErr || e; }
+      } catch (e) { /* CORS refusé : on passe par l'extension */ }
+      // 2) GM.xmlHttpRequest par morceaux (contourne CORS)
+      try {
+        const buf = await gmDownloadChunked(url, onProgress);
+        if (buf && buf.byteLength > MIN_VIDEO_BYTES) return buf;
+        lastErr = new Error("Fichier vide");
+      } catch (e) { lastErr = e; }
     }
     throw lastErr || new Error("Téléchargement impossible");
+  }
+
+  // Page HTML d'une vidéo : même origine que tiktok.com, donc fetch suffit ; GM en secours.
+  async function getText(url) {
+    try {
+      const r = await fetch(url, { credentials: "include" });
+      if (r.ok) return await r.text();
+    } catch {}
+    const r = await gmRequest({ method: "GET", url, timeout: 30000 });
+    return r.responseText || (typeof r.response === "string" ? r.response : "");
   }
 
   async function resolveVideo(id, user) {
@@ -163,8 +210,7 @@
     }
     // 2) Page de la vidéo
     try {
-      const r = await gmRequest({ method: "GET", url: buildUrl(id, user), timeout: 30000 });
-      const found = parseVideoFromHtml(r.responseText || "", id);
+      const found = parseVideoFromHtml(await getText(buildUrl(id, user)), id);
       if (found && pickCandidates(found.video).length) return found;
     } catch (e) { console.warn("[B-roll] page", id, e); }
     // 3) Élément <video> affiché
@@ -194,6 +240,9 @@
       color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.45);cursor:pointer}
     #tkb-go{background:#fe2c55} #tkb-clear{background:#333;padding:14px}
     #tkb-go[disabled]{opacity:.7}
+    #tkb-pill{position:fixed;left:16px;bottom:24px;z-index:2147483647;padding:8px 12px;border-radius:999px;
+      font:600 13px -apple-system,system-ui,sans-serif;color:#fff;background:#1a7f37;box-shadow:0 2px 8px rgba(0,0,0,.4);
+      transition:opacity .6s;pointer-events:none}
   `;
   document.documentElement.appendChild(style);
 
@@ -287,6 +336,14 @@
   scan();
   refreshBar();
 
+  // Pastille « script actif » (preuve visuelle que Userscripts a bien injecté le script)
+  const pill = document.createElement("div");
+  pill.id = "tkb-pill";
+  pill.textContent = "✓ B-roll actif";
+  document.documentElement.appendChild(pill);
+  setTimeout(() => { pill.style.opacity = "0"; }, 4000);
+  setTimeout(() => pill.remove(), 5000);
+
   // ================= Envoi vers l'éditeur =================
   function waitEditorReady(win, timeoutMs = 30000) {
     return new Promise((resolve, reject) => {
@@ -313,28 +370,34 @@
     if (!win) { refreshBar("⚠️ Autorise les fenêtres pop-up pour tiktok.com"); return; }
     busy = true;
     const failed = [];
+    let lastError = "";
     const entries = Object.entries(selection); // [id, user]
     try {
       refreshBar("Ouverture de l'éditeur…");
       await waitEditorReady(win);
       for (let i = 0; i < entries.length; i++) {
         const [id, user] = entries[i];
-        const label = `Vidéo ${i + 1}/${entries.length}…`;
-        refreshBar(label);
-        send(win, { type: "tkb-status", text: "Réception " + label });
+        const label = `Vidéo ${i + 1}/${entries.length}`;
+        refreshBar(label + "…");
+        send(win, { type: "tkb-status", text: "Réception " + label + "…" });
         try {
           const info = await resolveVideo(id, user);
-          const buffer = await downloadVideo(pickCandidates(info.video));
+          const buffer = await downloadVideo(pickCandidates(info.video), (f) => {
+            const pct = Math.round(f * 100);
+            refreshBar(`${label} — ${pct} %`);
+            send(win, { type: "tkb-status", text: `Réception ${label} — ${pct} %` });
+          });
           send(win, { type: "tkb-video", id, author: info.author || user || "", buffer }, [buffer]);
           delete selection[id];
           save();
         } catch (e) {
           failed.push(id);
+          lastError = e && e.message ? e.message : String(e);
           console.warn("[B-roll] échec", id, e);
         }
         refreshButtons();
       }
-      send(win, { type: "tkb-status", text: failed.length ? `⚠️ ${failed.length} vidéo(s) en échec` : "Vidéos reçues ✓" });
+      send(win, { type: "tkb-status", text: failed.length ? `⚠️ ${failed.length} vidéo(s) en échec : ${lastError}` : "Vidéos reçues ✓" });
     } catch (e) {
       console.warn("[B-roll]", e);
       busy = false;
