@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>TikTok B-roll</title>
+<style>
+  :root { --bg:#121212; --panel:#1e1e1e; --text:#f1f1f1; --muted:#9a9a9a; --accent:#fe2c55; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system,system-ui,sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px 48px; }
+  h1 { margin:0 0 8px; }
+  p, li { color:var(--muted); }
+  .btn { display:block; text-align:center; text-decoration:none; color:#fff; background:var(--accent);
+         border-radius:999px; padding:16px; font-weight:700; margin:20px 0 10px; }
+  .btn.alt { background:var(--panel); border:1px solid #333; }
+  ol { padding-left:20px; }
+  code { color:var(--text); background:var(--panel); padding:1px 6px; border-radius:6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>✂️ TikTok B-roll</h1>
+  <p>Sélectionne des vidéos sur TikTok, découpe-les et enregistre les morceaux directement sur l'iPad, sans serveur ni PC allumé.</p>
+  <a class="btn" href="tiktok-broll.user.js">Installer le userscript</a>
+  <a class="btn alt" href="editor.html">Ouvrir l'éditeur (import de fichier)</a>
+  <ol>
+    <li>Sur tiktok.com, touche <code>Sélectionner</code> sur une ou plusieurs vidéos.</li>
+    <li>Touche <code>✂️ Découper</code> : l'éditeur s'ouvre dans un nouvel onglet et reçoit les vidéos.</li>
+    <li>Place-toi au bon endroit, puis <code>[ Début ici</code> et <code>Fin ici ]</code> pour chaque segment.</li>
+    <li><code>Exporter</code>, puis <code>Télécharger</code> ou <code>Partager → Enregistrer la vidéo</code>.</li>
+  </ol>
+</main>
+</body>
+</html>

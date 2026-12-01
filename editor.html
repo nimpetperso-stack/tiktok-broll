@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121212">
+<title>B-roll Éditeur</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header class="top">
+  <h1>✂️ B-roll</h1>
+  <span id="status" class="status" role="status">En attente d'une vidéo…</span>
+  <label class="btn ghost" for="file">Importer</label>
+  <input id="file" type="file" accept="video/mp4,video/*" multiple hidden>
+</header>
+
+<main class="layout">
+  <aside class="videos">
+    <h2>Vidéos <span id="vcount">0</span></h2>
+    <ul id="vlist"></ul>
+    <p id="vempty" class="hint">Sur TikTok, touche « Sélectionner » sur des vidéos, puis « Découper ». Ou importe un MP4 depuis Fichiers.</p>
+  </aside>
+
+  <section class="stage" id="stage" hidden>
+    <div class="player">
+      <video id="video" playsinline preload="auto"></video>
+    </div>
+
+    <div class="timeline" id="timeline">
+      <div id="tsegs" class="tsegs"></div>
+      <div id="tpending" class="tpending" hidden></div>
+      <input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="Position">
+    </div>
+    <div class="time"><span id="tcur">0:00.0</span> / <span id="tdur">0:00.0</span></div>
+
+    <div class="controls">
+      <button class="btn round" id="back1" aria-label="Reculer d'une seconde">−1s</button>
+      <button class="btn round" id="back" aria-label="Reculer de 0,1 seconde">−0.1</button>
+      <button class="btn round play" id="play" aria-label="Lecture">▶</button>
+      <button class="btn round" id="fwd" aria-label="Avancer de 0,1 seconde">+0.1</button>
+      <button class="btn round" id="fwd1" aria-label="Avancer d'une seconde">+1s</button>
+    </div>
+    <div class="controls">
+      <button class="btn mark" id="markIn">[ Début ici</button>
+      <button class="btn mark" id="markOut">Fin ici ]</button>
+    </div>
+    <p id="pending" class="hint" hidden></p>
+
+    <h2>Segments <span id="scount">0</span></h2>
+    <ul id="slist" class="slist"></ul>
+
+    <div class="export">
+      <button class="btn primary" id="export" disabled>Exporter les segments</button>
+      <label class="allvids"><input type="checkbox" id="exportAll"> toutes les vidéos</label>
+    </div>
+    <p class="hint small">Export sans ré-encodage : un segment commence au keyframe précédent (≈ jusqu'à 1 s plus tôt).</p>
+  </section>
+
+  <section class="results" id="results" hidden>
+    <h2>Fichiers prêts</h2>
+    <div class="controls">
+      <button class="btn primary" id="shareAll" hidden>Enregistrer tout (Partager)</button>
+    </div>
+    <ul id="rlist" class="rlist"></ul>
+  </section>
+</main>
+
+<script type="module" src="editor.js"></script>
+</body>
+</html>
