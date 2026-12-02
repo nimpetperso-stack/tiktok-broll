@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Traduction Webtoon FR</title>
+<style>
+  :root { --bg:#121212; --panel:#1e1e1e; --text:#f1f1f1; --muted:#9a9a9a; --accent:#3d7bfd; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system,system-ui,sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px 48px; }
+  h1 { margin:0 0 8px; }
+  h2 { font-size:18px; margin:28px 0 4px; }
+  b { color:var(--text); }
+  p, li { color:var(--muted); }
+  .btn { display:block; text-align:center; text-decoration:none; color:#fff; background:var(--accent);
+         border-radius:999px; padding:16px; font-weight:700; margin:20px 0 10px; }
+  ol { padding-left:20px; }
+  code { color:var(--text); background:var(--panel); padding:1px 6px; border-radius:6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>💬 Traduction Webtoon FR</h1>
+  <p>Traduit les bulles des webtoons et mangas anglais en français, directement sur l'iPad. <b>Plus besoin du PC</b> ni de Tailscale.</p>
+  <a class="btn" href="traduction-webtoon.user.js">Installer le userscript</a>
+
+  <h2>Installation sur iPad (une seule fois)</h2>
+  <ol>
+    <li>Ouvre l'app <b>Userscripts</b> et <b>supprime l'ancien script</b> « Traduction Webtoon FR » version 1.x (celui qui appelait le PC), pour ne pas avoir deux traductions en même temps.</li>
+    <li>Dans Safari, touche le bouton bleu <b>Installer le userscript</b>, puis l'icône <code>&lt;/&gt;</code> de Userscripts dans la barre d'adresse et <b>Installer</b>.</li>
+    <li>Vérifie dans <b>Réglages → Apps → Safari → Extensions → Userscripts</b> que <b>« Autres sites web »</b> est sur <b>Autoriser</b>.</li>
+    <li>Ouvre un webtoon et scrolle normalement.</li>
+  </ol>
+
+  <h2>Utilisation</h2>
+  <ol>
+    <li>La première fois, le bouton affiche <code>FR ⏳ préparation…</code> : l'iPad télécharge le lecteur de texte (environ 30 Mo). Les fois suivantes, c'est immédiat.</li>
+    <li>Les bulles se traduisent toutes seules quelques écrans avant que tu y arrives.</li>
+    <li>Touche une bulle pour revoir l'anglais en dessous.</li>
+    <li>Le bouton <code>FR</code> en bas à droite coupe ou rallume la traduction. S'il affiche <code>⚠</code>, touche-le pour voir l'erreur.</li>
+  </ol>
+
+  <h2>Comment ça marche</h2>
+  <p>La lecture du texte se fait sur l'iPad (mêmes modèles PaddleOCR qu'avant sur le PC). Seul le texte anglais des bulles est envoyé à Google Traduction, jamais l'image. C'est gratuit et sans clé.</p>
+  <p>Mises à jour : dans l'app Userscripts, touche « Rechercher les mises à jour ».</p>
+</main>
+</body>
+</html>

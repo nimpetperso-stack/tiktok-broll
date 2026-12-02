@@ -13,3 +13,10 @@ Le code source et les tests se trouvent dans le dépôt privé `tiktok-broll-api
 
 Suis la page d'installation : https://nimpetperso-stack.github.io/tiktok-broll/
 Le réglage important : **Réglages → Apps → Safari → Extensions → Userscripts → « Autres sites web » : Autoriser**, et l'interrupteur en haut à droite du menu `</>` allumé.
+
+## Traduction Webtoon FR (dossier `webtoon/`)
+
+Userscript qui traduit les bulles des webtoons anglais en français sur l'iPad, sans PC :
+- Installation : https://nimpetperso-stack.github.io/tiktok-broll/webtoon/
+- `moteur.html` / `moteur.js` : page chargée en iframe cachée. Lecture du texte avec PaddleOCR (modèles `@gutenye/ocr-models`, onnxruntime-web, chargés depuis jsDelivr), puis traduction du texte seul par Google Traduction (point d'accès public, sans clé).
+- `mots-anglais.txt` : liste SCOWL (voir `mots-anglais-LICENCE.txt`) pour recoller les espaces perdus par l'OCR.
