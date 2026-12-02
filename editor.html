@@ -3,70 +3,86 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#121212">
-<title>B-roll Éditeur</title>
+<meta name="theme-color" content="#121316">
+<title>Découpe B-roll</title>
 <link rel="stylesheet" href="editor.css">
 </head>
 <body>
-<header class="top">
-  <h1>✂️ B-roll</h1>
-  <span id="status" class="status" role="status">En attente d'une vidéo…</span>
-  <label class="btn ghost" for="file">Importer</label>
-  <input id="file" type="file" accept="video/mp4,video/*" multiple hidden>
-</header>
+<div id="app">
+ <aside id="cote">
+  <div class="marque"><i>✂</i>Découpe B-roll</div>
+  <div id="prog"><b></b></div>
+  <div id="stats">…</div>
+  <div id="status" class="statut" role="status"></div>
+  <div class="seg3" id="filtre">
+   <button data-f="afaire" class="on">À faire</button><button data-f="fait">Déjà faites</button>
+  </div>
+  <div id="liste"></div>
+  <div class="pied">
+   <button id="envoi" class="acc">Enregistrer les clips</button>
+   <div class="pied2">
+    <button id="voirClips" class="ghost">Clips</button>
+    <label class="ghost bouton" for="file">Importer</label>
+    <button id="liberer" class="ghost">Libérer</button>
+   </div>
+   <input id="file" type="file" accept="video/mp4,video/*" multiple hidden>
+  </div>
+ </aside>
+ <div id="fond"></div>
+ <main id="main">
+  <div id="fini" class="vis">
+   <div class="gros">🎉</div>
+   <h2 id="finiTitre">Tout est découpé</h2>
+   <p id="finiTxt">Sur TikTok, touche « Sélectionner » sur des vidéos puis « ✂️ Découper » : elles apparaîtront ici toutes seules.</p>
+   <button id="finiEnvoi" class="acc">Enregistrer les clips</button>
+   <button id="finiListe" class="ghost">Revoir les B-roll déjà faits</button>
+  </div>
+  <div id="haut">
+   <button id="menuBtn" class="ghost" aria-label="Liste des B-roll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+   <div id="titre"><div class="n">Chargement…</div><div class="s"></div></div>
+   <div class="reg">Durée
+    <div class="seg3" id="duree"><button data-d="2" class="on">2 s</button><button data-d="3">3 s</button><button data-d="4">4 s</button></div>
+   </div>
+   <div class="son" id="sonBtn" role="switch" aria-checked="false"><span>Garder le son</span><span class="inter" id="sonInt"></span></div>
+  </div>
 
-<main class="layout">
-  <aside class="videos">
-    <h2>Vidéos <span id="vcount">0</span></h2>
-    <ul id="vlist"></ul>
-    <p id="vempty" class="hint">Sur TikTok, touche « Sélectionner » sur des vidéos, puis « Découper ». Ou importe un MP4 depuis Fichiers.</p>
-  </aside>
+  <div id="scene"><video id="v" playsinline webkit-playsinline muted preload="auto"></video>
+   <div id="tc">0,0 s</div>
+   <div id="bigplay"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></div>
+  </div>
 
-  <section class="stage" id="stage" hidden>
-    <div class="player">
-      <video id="video" playsinline preload="auto"></video>
-    </div>
+  <div id="piste"><div id="tete"></div></div>
 
-    <div class="timeline" id="timeline">
-      <div id="tsegs" class="tsegs"></div>
-      <div id="tpending" class="tpending" hidden></div>
-      <input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="Position">
-    </div>
-    <div class="time"><span id="tcur">0:00.0</span> / <span id="tdur">0:00.0</span></div>
+  <div class="rang">
+   <button class="ctrl" id="recul" aria-label="Reculer d'une seconde"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg>1 s</button>
+   <button class="ctrl" id="lecture" aria-label="Lecture / pause"><svg id="icoLec" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+   <button class="ctrl" id="avance" aria-label="Avancer d'une seconde">1 s<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
+   <button class="ctrl" id="vitesse">×1</button>
+   <button class="ctrl" id="muet" aria-label="Activer ou couper le son de l'aperçu"></button>
+   <button id="ajout" class="acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Clip ici</button>
+   <div class="rep">Répartir <button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button></div>
+  </div>
 
-    <div class="controls">
-      <button class="btn round" id="back1" aria-label="Reculer d'une seconde">−1s</button>
-      <button class="btn round" id="back" aria-label="Reculer de 0,1 seconde">−0.1</button>
-      <button class="btn round play" id="play" aria-label="Lecture">▶</button>
-      <button class="btn round" id="fwd" aria-label="Avancer de 0,1 seconde">+0.1</button>
-      <button class="btn round" id="fwd1" aria-label="Avancer d'une seconde">+1s</button>
-    </div>
-    <div class="controls">
-      <button class="btn mark" id="markIn">[ Début ici</button>
-      <button class="btn mark" id="markOut">Fin ici ]</button>
-    </div>
-    <p id="pending" class="hint" hidden></p>
+  <div id="segs"></div>
 
-    <h2>Segments <span id="scount">0</span></h2>
-    <ul id="slist" class="slist"></ul>
+  <div id="bas">
+   <button id="rejeter" class="bad">Rien à garder</button>
+   <button id="valider" class="ok">Valider et suivante</button>
+  </div>
+  <div class="clav">Clavier : Espace lecture · C clip ici · ← → 0,5 s · Entrée valider · X rien à garder · Suppr effacer le clip</div>
+ </main>
+</div>
 
-    <div class="export">
-      <button class="btn primary" id="export" disabled>Exporter les segments</button>
-      <label class="allvids"><input type="checkbox" id="exportAll"> toutes les vidéos</label>
-    </div>
-    <p class="hint small">Export sans ré-encodage : un segment commence au keyframe précédent (≈ jusqu'à 1 s plus tôt).</p>
-  </section>
-
-  <section class="results" id="results" hidden>
-    <h2>Fichiers prêts</h2>
-    <div class="controls">
-      <button class="btn primary" id="shareAll" hidden>Enregistrer tout (Partager)</button>
-    </div>
-    <ul id="rlist" class="rlist"></ul>
-  </section>
-</main>
-
+<div id="panneau" hidden>
+ <div class="boite">
+  <div class="boiteHaut"><h2>Clips</h2><button id="fermerPanneau" class="ghost" aria-label="Fermer">✕</button></div>
+  <p class="mut" id="panneauTxt">Touche « Télécharger » ou « Partager → Enregistrer la vidéo ».</p>
+  <ul id="rlist"></ul>
+ </div>
+</div>
+<div id="toast"></div>
 <script type="module" src="editor.js"></script>
 </body>
 </html>

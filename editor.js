@@ -1,62 +1,447 @@
-// Éditeur B-roll — tourne entièrement dans le navigateur (iPad Safari).
-// Reçoit les vidéos du userscript via postMessage, ou par import de fichier,
-// puis découpe les segments avec ffmpeg.wasm (-c copy, pas de ré-encodage).
+// Découpe B-roll — version iPad, sans serveur.
+// Interface et gestes repris de l'ancien BrollCutter (PC) ; le serveur est remplacé par :
+//  - IndexedDB (vidéos reçues, clips, statuts), - vignettes générées dans le navigateur,
+//  - une file de découpe ffmpeg.wasm (coupe précise, ré-encodage H.264, sans son par défaut).
 import { FFmpeg } from "./vendor/ffmpeg/esm/index.js";
 
+// ---------------------------------------------------------------- réglages
 const ALLOWED_ORIGINS = ["https://www.tiktok.com", "https://m.tiktok.com", "https://tiktok.com"];
 const params = new URLSearchParams(location.search);
-// Mode test (Playwright) : accepte une autre origine locale, seulement si l'éditeur est lui-même servi en local.
 const TEST_MODE = params.has("test") && ["localhost", "127.0.0.1"].includes(location.hostname);
 const isAllowedOrigin = (o) =>
   ALLOWED_ORIGINS.includes(o) || (TEST_MODE && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
-  return n;
-};
-const fmt = (t) => {
-  if (!isFinite(t)) t = 0;
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
-};
+const $ = (s) => document.querySelector(s);
+const v = $("#v"), piste = $("#piste"), tete = $("#tete");
+const LS = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const LSset = (k, x) => { try { localStorage.setItem(k, x); } catch {} };
+const DUREES = [2, 3, 4];
+let duree = parseFloat(LS("duree") || "2"); if (!DUREES.includes(duree)) duree = 2;
+let son = LS("son") === "1";
+const D = () => (isFinite(v.duration) ? v.duration : 0);
+const r2 = (x) => Math.round(x * 100) / 100;
+const fr = (x, n = 1) => x.toFixed(n).replace(".", ",");
 const safe = (s) => String(s || "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "video";
-const store = {
-  get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+const pl = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+
+// ---------------------------------------------------------------- stockage (IndexedDB)
+// videos : {id, nom, author, blob, ajout, statut: ""|"fait"|"rejete", segments:[[a,b]], son, coupe: ""|"attente"|"encours"|"ok"|"erreur", bande}
+// clips  : {key, videoId, n, nom, blob, enregistre}
+const db = (() => {
+  let p = null;
+  const open = () => p || (p = new Promise((ok, ko) => {
+    const r = indexedDB.open("tkb-broll", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("videos", { keyPath: "id" });
+      r.result.createObjectStore("clips", { keyPath: "key" });
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ko(r.error);
+  }));
+  const tx = async (store, mode, fn) => {
+    try {
+      const d = await open();
+      return await new Promise((ok, ko) => {
+        const t = d.transaction(store, mode), s = t.objectStore(store);
+        const res = fn(s);
+        t.oncomplete = () => ok(res && "result" in res ? res.result : undefined);
+        t.onerror = () => ko(t.error);
+      });
+    } catch (e) { console.warn("[B-roll] stockage indisponible", e); return undefined; }
+  };
+  return {
+    all: (store) => tx(store, "readonly", (s) => s.getAll()).then((x) => x || []),
+    put: (store, val) => tx(store, "readwrite", (s) => s.put(val)),
+    del: (store, key) => tx(store, "readwrite", (s) => s.delete(key))
+  };
+})();
+
+// ---------------------------------------------------------------- état
+let videos = [];          // enregistrements vidéo (triés par ordre d'arrivée)
+let clips = [];           // clips découpés
+let cur = null;           // vidéo ouverte
+let segs = [], sel = -1, filtre = "afaire", finSeg = null, vit = 1, urlCourante = null;
+const urls = new Map();   // id -> objectURL
+
+const urlDe = (x) => { if (!urls.has(x.id)) urls.set(x.id, URL.createObjectURL(x.blob)); return urls.get(x.id); };
+const nomCourt = (x) => (x.author ? "@" + x.author : x.nom.replace(/\.[^.]+$/, ""));
+const statut = (x) => x.statut === "rejete" ? "rejete" : x.statut === "fait" ? (x.coupe === "ok" ? "fait" : "encours") : "";
+const nouveaux = () => clips.filter((c) => !c.enregistre);
+
+function toast(t, ms = 2200) { const e = $("#toast"); e.textContent = t; e.classList.add("vis"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("vis"), ms); }
+
+// ---------------------------------------------------------------- réglages durée / son
+function majReglages() {
+  document.querySelectorAll("#duree button").forEach((b) => b.classList.toggle("on", parseFloat(b.dataset.d) === duree));
+  $("#sonInt").classList.toggle("on", son); $("#sonBtn").setAttribute("aria-checked", son);
+}
+majReglages();
+document.querySelectorAll("#duree button").forEach((b) => b.onclick = () => {
+  duree = parseFloat(b.dataset.d); LSset("duree", duree); majReglages();
+  toast(`Nouveaux clips : ${duree} s`, 1200);
+});
+$("#sonBtn").onclick = () => { son = !son; LSset("son", son ? "1" : "0"); majReglages(); toast(son ? "Les clips garderont le son" : "Clips sans le son", 1400); };
+
+// ---------------------------------------------------------------- liste
+function majStats() {
+  const faits = videos.filter((x) => x.statut).length, n = videos.length;
+  $("#prog b").style.width = (n ? faits / n * 100 : 0) + "%";
+  const att = videos.filter((x) => x.coupe === "attente" || x.coupe === "encours");
+  const enFile = att.reduce((a, x) => a + x.segments.length, 0);
+  $("#stats").textContent = `${faits} sur ${n} traitées · ${pl(clips.length, "clip")}`
+    + (enFile ? ` · ✂ découpe en cours (${enFile})` : "");
+  const nv = nouveaux().length;
+  const txt = nv ? `Enregistrer ${pl(nv, "clip")}` : clips.length ? "Tout est déjà enregistré" : "Aucun clip pour l'instant";
+  for (const b of [$("#envoi"), $("#finiEnvoi")]) { b.textContent = txt; b.disabled = !nv; }
+  $("#liberer").disabled = !videos.some((x) => x.statut && x.coupe !== "attente" && x.coupe !== "encours");
+  $("#voirClips").textContent = clips.length ? `Clips (${clips.length})` : "Clips";
+}
+
+function dessinerListe() {
+  majStats();
+  const l = $("#liste"); l.innerHTML = "";
+  const vis = videos.filter((x) => (filtre === "afaire" ? !x.statut : x.statut));
+  if (!vis.length) { l.innerHTML = `<div class="vide">${filtre === "afaire" ? (videos.length ? "Tout est traité 🎉" : "En attente de vidéos TikTok…") : "Rien ici pour l'instant"}</div>`; return; }
+  vis.forEach((x) => {
+    const d = document.createElement("div"); d.className = "it" + (cur === x ? " cur" : "");
+    let nb = "";
+    if (x.statut === "fait") nb = x.coupe === "ok" ? pl(x.segments.length, "clip") : x.coupe === "erreur" ? "⚠️ erreur" : "✂ en cours";
+    else if (x.statut === "rejete") nb = "écarté";
+    d.innerHTML = `<span class="pt ${statut(x)}"></span><span class="nm"></span><span class="nb${x.statut === "fait" && x.coupe !== "ok" ? " coupe" : ""}">${nb}</span>`;
+    d.querySelector(".nm").textContent = nomCourt(x);
+    d.onclick = () => { ouvrir(x); fermerListe(); };
+    l.appendChild(d);
+  });
+}
+function fermerListe() { $("#cote").classList.remove("ouvert"); }
+$("#menuBtn").onclick = () => $("#cote").classList.add("ouvert");
+$("#fond").onclick = fermerListe;
+document.querySelectorAll("#filtre button").forEach((b) => b.onclick = () => {
+  filtre = b.dataset.f; document.querySelectorAll("#filtre button").forEach((x) => x.classList.toggle("on", x === b)); dessinerListe();
+});
+
+function afficherFini() {
+  cur = null; v.pause(); v.removeAttribute("src"); v.load(); segs = []; sel = -1;
+  $("#finiTitre").textContent = videos.length ? "Tout est découpé" : "Prêt à découper";
+  $("#fini").classList.add("vis"); dessinerListe();
+}
+$("#finiEnvoi").onclick = () => $("#envoi").click();
+$("#finiListe").onclick = () => {
+  filtre = "fait"; document.querySelectorAll("#filtre button").forEach((x) => x.classList.toggle("on", x.dataset.f === "fait"));
+  dessinerListe(); $("#cote").classList.add("ouvert");
 };
 
-// ---------- État ----------
-const videos = [];        // { id, author, title, blob, url, segments: [{start,end,name}] }
-let current = null;
-let pendingStart = null;
-let previewEnd = null;
-let ffmpeg = null;
-let exporting = false;
-const results = [];
+// ---------------------------------------------------------------- ouvrir une vidéo
+function ouvrir(x) {
+  $("#fini").classList.remove("vis");
+  cur = x; segs = (x.segments || []).map((s) => s.slice()); sel = segs.length - 1; finSeg = null;
+  $("#titre .n").textContent = nomCourt(x);
+  $("#titre .s").textContent = x.statut === "fait" ? "Déjà découpé — tu peux modifier puis revalider" : x.statut === "rejete" ? "Écarté" : `${(x.blob.size / 1e6).toFixed(1)} Mo · ${x.id}`;
+  urlCourante = urlDe(x);
+  v.src = urlCourante; v.playbackRate = vit;
+  v.muted = !ecoute; majMuet();
+  v.play().catch(() => { v.muted = true; majMuet(); v.play().catch(() => {}); });
+  afficherBande(x);
+  dessiner(); dessinerListe();
+}
 
-const video = $("video");
-const seek = $("seek");
+// Vignettes de la timeline (remplace /bande du serveur)
+async function afficherBande(x) {
+  piste.style.backgroundImage = "";
+  if (x.bande) { piste.style.backgroundImage = `url("${x.bande}")`; return; }
+  piste.classList.add("charge");
+  try {
+    x.bande = await faireBande(urlDe(x));
+    db.put("videos", x);
+    if (cur === x) piste.style.backgroundImage = `url("${x.bande}")`;
+  } catch (e) { console.warn("[B-roll] vignettes", e); }
+  piste.classList.remove("charge");
+}
+async function faireBande(src, n = 14) {
+  const tv = document.createElement("video");
+  tv.muted = true; tv.playsInline = true; tv.preload = "auto"; tv.src = src;
+  await new Promise((ok, ko) => { tv.onloadeddata = ok; tv.onerror = () => ko(new Error("vidéo illisible")); setTimeout(ok, 8000); });
+  const d = tv.duration || 1, w = 72, h = 128;
+  const c = document.createElement("canvas"); c.width = w * n; c.height = h;
+  const g = c.getContext("2d");
+  for (let i = 0; i < n; i++) {
+    tv.currentTime = Math.min(d - 0.05, (i + 0.5) * d / n);
+    await new Promise((ok) => { tv.onseeked = ok; setTimeout(ok, 1500); });
+    const vw = tv.videoWidth || w, vh = tv.videoHeight || h, k = Math.max(w / vw, h / vh);
+    g.drawImage(tv, i * w + (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
+  }
+  tv.removeAttribute("src"); tv.load();
+  return c.toDataURL("image/jpeg", 0.6);
+}
 
-function setStatus(text) { $("status").textContent = text; }
+// ---------------------------------------------------------------- clips sur la timeline
+function dessiner() {
+  piste.querySelectorAll(".sg").forEach((e) => e.remove());
+  const d = D() || 1;
+  segs.forEach((s, i) => {
+    const e = document.createElement("div"); e.className = "sg" + (i === sel ? " sel" : "");
+    e.style.left = (s[0] / d * 100) + "%"; e.style.width = ((s[1] - s[0]) / d * 100) + "%";
+    e.innerHTML = `<span>${i + 1}</span>`;
+    piste.insertBefore(e, tete);
+  });
+  const c = $("#segs"); c.innerHTML = "";
+  if (!segs.length) c.innerHTML = `<div class="astuce">Place la barre blanche sur un bon moment, puis touche « Clip ici ». Glisse un clip jaune du doigt pour le déplacer.</div>`;
+  segs.forEach((s, i) => {
+    const e = document.createElement("div"); e.className = "chip" + (i === sel ? " sel" : "");
+    e.innerHTML = `<span class="num">${i + 1}</span><span class="t">${fr(s[0])} → ${fr(s[1])} s</span>
+      <button data-a="g" aria-label="Plus tôt">−¼</button><button data-a="d" aria-label="Plus tard">+¼</button>
+      <button data-a="p"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Revoir</button>
+      <button data-a="x" aria-label="Supprimer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`;
+    e.onclick = (ev) => {
+      const b = ev.target.closest("button"); sel = i; const a = b && b.dataset.a;
+      if (a === "g") decaler(-0.25); else if (a === "d") decaler(0.25);
+      else if (a === "p") revoir(i); else if (a === "x") { suppr(i); return; } else v.currentTime = s[0];
+      dessiner();
+    };
+    c.appendChild(e);
+  });
+  const n = segs.length;
+  $("#valider").textContent = n ? `Valider ${pl(n, "clip")} et suivante` : "Valider et suivante";
+}
+function placer(s, a) { const l = s[1] - s[0]; s[0] = r2(Math.min(Math.max(0, a), Math.max(0, D() - l))); s[1] = r2(s[0] + l); }
+function decaler(dt) { if (sel < 0) return; const s = segs[sel]; placer(s, s[0] + dt); finSeg = null; v.pause(); v.currentTime = s[0]; }
+function revoir(i) { const s = segs[i]; v.currentTime = s[0]; finSeg = s[1]; v.play(); }
+function suppr(i) { segs.splice(i, 1); sel = Math.min(sel, segs.length - 1); dessiner(); }
+function trier() { const s = segs[sel]; segs.sort((p, q) => p[0] - q[0]); sel = segs.indexOf(s); }
+function ajouter(t) {
+  if (!cur || !D()) return;
+  const l = Math.min(duree, D()); const s = [0, l]; placer(s, t);
+  segs.push(s); sel = segs.length - 1; trier(); dessiner();
+  toast(`Clip ${sel + 1} ajouté : ${fr(s[0])} → ${fr(s[1])} s`, 1400);
+}
+function repartir(n) {
+  const d = D(); if (!d) return;
+  const l = Math.min(duree, d); segs = [];
+  for (let i = 0; i < n; i++) { const a = n === 1 ? 0 : (d - l) * i / (n - 1); segs.push([r2(a), r2(a + l)]); }
+  sel = 0; dessiner(); toast("Glisse chaque clip jaune pour l'ajuster", 2600);
+}
 
-// ---------- Réception des vidéos ----------
-function addVideo({ id, author, title, blob }) {
+async function enregistrer(st) {
+  if (!cur) return;
+  if (st === "fait" && !segs.length) return toast("Ajoute au moins un clip, ou touche « Rien à garder »");
+  const x = cur;
+  x.statut = st;
+  x.segments = st === "fait" ? segs.map((s) => s.slice()) : [];
+  x.son = son;
+  // les anciens clips de cette vidéo sont remplacés
+  for (const c of clips.filter((c) => c.videoId === x.id)) db.del("clips", c.key);
+  clips = clips.filter((c) => c.videoId !== x.id);
+  x.coupe = st === "fait" ? "attente" : "";
+  await db.put("videos", x);
+  toast(st === "fait" ? `${pl(segs.length, "clip")} en découpe ✓` : "Écarté", 1500);
+  lancerFile();
+  const i = videos.indexOf(x);
+  const suiv = videos.slice(i + 1).find((y) => !y.statut) || videos.find((y) => !y.statut);
+  if (suiv) ouvrir(suiv); else afficherFini();
+}
+
+// ---------------------------------------------------------------- lecture
+function majTemps() {
+  const d = D(); tete.style.left = (d ? v.currentTime / d * 100 : 0) + "%";
+  $("#tc").textContent = fr(v.currentTime) + " / " + fr(d) + " s";
+  if (finSeg !== null && v.currentTime >= finSeg) { v.pause(); finSeg = null; }
+}
+v.ontimeupdate = majTemps;
+v.onloadedmetadata = () => { dessiner(); majTemps(); };
+const icoPlay = '<path d="M8 5v14l11-7z"/>', icoPause = '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>';
+v.onplay = v.onpause = () => { $("#icoLec").innerHTML = v.paused ? icoPlay : icoPause; $("#bigplay").classList.toggle("vis", v.paused); };
+(function boucle() { if (!v.paused) majTemps(); requestAnimationFrame(boucle); })();
+function basculer() { finSeg = null; v.paused ? v.play() : v.pause(); }
+$("#lecture").onclick = basculer;
+$("#scene").onclick = basculer;
+$("#recul").onclick = () => { v.currentTime = Math.max(0, v.currentTime - 1); majTemps(); };
+$("#avance").onclick = () => { v.currentTime = Math.min(D(), v.currentTime + 1); majTemps(); };
+// son de l'aperçu : coupé au départ (règle de l'iPad), le bouton le remet et c'est mémorisé
+let ecoute = LS("ecoute") === "1";
+const icoSon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg>';
+const icoMuet = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6"/></svg>';
+function majMuet() { $("#muet").innerHTML = v.muted ? icoMuet : icoSon; $("#muet").classList.toggle("acc", !v.muted); }
+$("#muet").onclick = () => { v.muted = !v.muted; ecoute = !v.muted; LSset("ecoute", ecoute ? "1" : "0"); majMuet(); if (!v.muted && v.paused) v.play().catch(() => {}); };
+document.addEventListener("pointerdown", () => { if (ecoute && v.muted && cur) { v.muted = false; majMuet(); } }, { capture: true });
+majMuet();
+$("#vitesse").onclick = () => { vit = vit === 1 ? 2 : vit === 2 ? 0.5 : 1; v.playbackRate = vit; $("#vitesse").textContent = "×" + fr(vit, vit === 0.5 ? 1 : 0); };
+$("#ajout").onclick = () => ajouter(v.currentTime);
+document.querySelectorAll(".rep button").forEach((b) => b.onclick = () => repartir(+b.dataset.n));
+$("#valider").onclick = () => enregistrer("fait");
+$("#rejeter").onclick = () => enregistrer("rejete");
+
+// ---------------------------------------------------------------- timeline : glisser
+let geste = null;
+const tDe = (ev) => { const r = piste.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * D(); };
+piste.addEventListener("pointerdown", (ev) => {
+  if (!D()) return;
+  ev.preventDefault(); try { piste.setPointerCapture(ev.pointerId); } catch {}
+  const t = tDe(ev), i = segs.findIndex((s) => t >= s[0] && t <= s[1]);
+  finSeg = null; geste = { etaitEnLecture: !v.paused }; v.pause();
+  if (i >= 0) { sel = i; geste.seg = segs[i]; geste.ecart = t - segs[i][0]; v.currentTime = segs[i][0]; dessiner(); }
+  else { geste.seg = null; v.currentTime = t; }
+  majTemps();
+});
+piste.addEventListener("pointermove", (ev) => {
+  if (!geste) return; ev.preventDefault();
+  const t = tDe(ev);
+  if (geste.seg) {
+    placer(geste.seg, t - geste.ecart); v.currentTime = geste.seg[0];
+    const e = piste.querySelectorAll(".sg")[sel], d = D();
+    if (e) e.style.left = (geste.seg[0] / d * 100) + "%";
+    const ch = $("#segs").children[sel]; if (ch && ch.querySelector(".t")) ch.querySelector(".t").textContent = `${fr(geste.seg[0])} → ${fr(geste.seg[1])} s`;
+  } else v.currentTime = t;
+  majTemps();
+});
+const finGeste = () => {
+  if (!geste) return;
+  const g = geste; geste = null;
+  if (g.seg) { trier(); dessiner(); }
+  else if (g.etaitEnLecture) v.play();
+};
+piste.addEventListener("pointerup", finGeste);
+piste.addEventListener("pointercancel", finGeste);
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.target.matches && ev.target.matches("input")) return;
+  const k = ev.key.toLowerCase();
+  if (k === " ") { ev.preventDefault(); basculer(); }
+  else if (k === "c") ajouter(v.currentTime);
+  else if (k === "arrowleft") { v.currentTime = Math.max(0, v.currentTime - 0.5); majTemps(); }
+  else if (k === "arrowright") { v.currentTime = Math.min(D(), v.currentTime + 0.5); majTemps(); }
+  else if (k === "enter") enregistrer("fait");
+  else if (k === "x") enregistrer("rejete");
+  else if (k === "delete" || k === "backspace") { if (sel >= 0) suppr(sel); }
+});
+document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+// ---------------------------------------------------------------- découpe (ffmpeg.wasm, file d'attente)
+let ffmpeg = null, fileActive = false;
+async function getFFmpeg() {
+  if (ffmpeg) return ffmpeg;
+  const f = new FFmpeg();
+  const base = new URL("./vendor/ffmpeg/core/", location.href).href;
+  await f.load({ coreURL: base + "ffmpeg-core.js", wasmURL: base + "ffmpeg-core.wasm" });
+  ffmpeg = f;
+  return f;
+}
+async function lancerFile() {
+  dessinerListe();
+  if (fileActive) return;
+  fileActive = true;
+  try {
+    for (;;) {
+      const x = videos.find((y) => y.coupe === "attente" || y.coupe === "encours");
+      if (!x) break;
+      x.coupe = "encours"; dessinerListe();
+      try {
+        const ff = await getFFmpeg();
+        const input = "in_" + safe(x.id) + ".mp4";
+        await ff.writeFile(input, new Uint8Array(await x.blob.arrayBuffer()));
+        const faits = [];
+        for (let i = 0; i < x.segments.length; i++) {
+          const [a, b] = x.segments[i];
+          const nom = `${safe(x.author || "tiktok")}_${safe(x.id)}_clip${String(i + 1).padStart(2, "0")}.mp4`;
+          const cmd = ["-ss", a.toFixed(3), "-i", input, "-t", (b - a).toFixed(3),
+            "-map", "0:v:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart"];
+          cmd.push(...(x.son ? ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]));
+          const code = await ff.exec([...cmd, nom]);
+          if (code !== 0) throw new Error(`ffmpeg ${code}`);
+          const data = await ff.readFile(nom);
+          await ff.deleteFile(nom);
+          faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
+        }
+        await ff.deleteFile(input).catch(() => {});
+        if (x.coupe !== "encours") continue; // revalidée entre-temps : on recommence
+        for (const c of faits) { clips.push(c); await db.put("clips", c); }
+        x.coupe = "ok";
+      } catch (e) {
+        console.error("[B-roll] découpe", e);
+        x.coupe = "erreur";
+        toast(`⚠️ Découpe impossible pour ${nomCourt(x)}`, 4000);
+      }
+      await db.put("videos", x);
+      dessinerListe();
+      if ($("#panneau").hidden === false) dessinerPanneau();
+    }
+  } finally { fileActive = false; dessinerListe(); }
+}
+
+// ---------------------------------------------------------------- enregistrer les clips sur l'iPad
+const fichier = (c) => new File([c.blob], c.nom, { type: "video/mp4" });
+const peutPartager = (files) => { try { return !!(navigator.canShare && navigator.canShare({ files })); } catch { return false; } };
+async function marquer(list) { for (const c of list) { c.enregistre = true; await db.put("clips", c); } dessinerListe(); dessinerPanneau(); }
+
+$("#envoi").onclick = async () => {
+  const list = nouveaux();
+  if (!list.length) return;
+  const files = list.map(fichier);
+  if (peutPartager(files)) {
+    try {
+      await navigator.share({ files });
+      await marquer(list);
+      toast(`${pl(list.length, "clip")} enregistré${list.length > 1 ? "s" : ""} ✓`);
+    } catch (e) { if (!e || e.name !== "AbortError") ouvrirPanneau(); }
+  } else ouvrirPanneau();
+};
+$("#voirClips").onclick = () => ouvrirPanneau();
+function ouvrirPanneau() { dessinerPanneau(); $("#panneau").hidden = false; }
+$("#fermerPanneau").onclick = () => { $("#panneau").hidden = true; };
+$("#panneau").onclick = (e) => { if (e.target.id === "panneau") $("#panneau").hidden = true; };
+function dessinerPanneau() {
+  const ul = $("#rlist"); ul.innerHTML = "";
+  if (!clips.length) { ul.innerHTML = `<li class="mut">Aucun clip pour l'instant.</li>`; return; }
+  for (const c of clips.slice().reverse()) {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    if (!c.url) c.url = URL.createObjectURL(c.blob);
+    a.href = c.url; a.download = c.nom; a.textContent = "Télécharger";
+    a.onclick = () => setTimeout(() => marquer([c]), 500);
+    li.innerHTML = `<span class="rn"></span><span class="rs">${(c.blob.size / 1e6).toFixed(1)} Mo</span>${c.enregistre ? '<span class="fait">✓</span>' : ""}`;
+    li.querySelector(".rn").textContent = c.nom;
+    li.append(a);
+    if (peutPartager([fichier(c)])) {
+      const b = document.createElement("button"); b.textContent = "Partager";
+      b.onclick = () => navigator.share({ files: [fichier(c)] }).then(() => marquer([c])).catch(() => {});
+      li.append(b);
+    }
+    ul.append(li);
+  }
+}
+
+$("#liberer").onclick = async () => {
+  const faites = videos.filter((x) => x.statut && x.coupe !== "attente" && x.coupe !== "encours");
+  const garde = nouveaux().filter((c) => faites.some((x) => x.id === c.videoId)).length;
+  if (!faites.length) return;
+  if (!confirm(`Supprimer de l'éditeur ${pl(faites.length, "vidéo")} déjà traitée${faites.length > 1 ? "s" : ""} et leurs clips déjà enregistrés ?`
+    + (garde ? `\n(${pl(garde, "clip")} pas encore enregistré${garde > 1 ? "s sont gardés" : " est gardé"}.)` : ""))) return;
+  for (const x of faites) {
+    const restants = clips.filter((c) => c.videoId === x.id && !c.enregistre);
+    for (const c of clips.filter((c) => c.videoId === x.id && c.enregistre)) { await db.del("clips", c.key); if (c.url) URL.revokeObjectURL(c.url); }
+    clips = clips.filter((c) => c.videoId !== x.id || !c.enregistre);
+    if (restants.length) continue; // on garde la source tant que ses clips ne sont pas enregistrés
+    await db.del("videos", x.id);
+    if (urls.has(x.id)) { URL.revokeObjectURL(urls.get(x.id)); urls.delete(x.id); }
+    videos = videos.filter((y) => y !== x);
+    if (cur === x) cur = null;
+  }
+  exposer();
+  if (!cur) { const p = videos.find((y) => !y.statut); p ? ouvrir(p) : afficherFini(); } else dessinerListe();
+  toast("Espace libéré");
+};
+
+// ---------------------------------------------------------------- réception des vidéos
+async function recevoir({ id, author, title, blob }) {
   id = String(id || "import_" + Date.now());
-  const existing = videos.find((v) => v.id === id);
-  if (existing) { select(existing); return existing; }
-  const v = {
-    id, author: author || "", title: title || "",
-    blob, url: URL.createObjectURL(blob),
-    segments: store.get("tkb_seg_" + id) || []
-  };
-  videos.push(v);
-  renderVideos();
-  if (!current) select(v);
-  setStatus(`${videos.length} vidéo(s) chargée(s)`);
-  return v;
+  let x = videos.find((y) => y.id === id);
+  if (x) { if (!cur) ouvrir(x); toast(`${nomCourt(x)} est déjà dans la liste`); return x; }
+  x = { id, nom: title || `${author || "tiktok"}_${id}.mp4`, author: author || "", blob, ajout: Date.now(), statut: "", segments: [], son: false, coupe: "", bande: null };
+  videos.push(x);
+  exposer();
+  await db.put("videos", x);
+  if (!cur) ouvrir(x); else { dessinerListe(); toast(`Nouvelle vidéo : ${nomCourt(x)}`, 1600); }
+  return x;
 }
 
 window.addEventListener("message", (e) => {
@@ -65,228 +450,32 @@ window.addEventListener("message", (e) => {
   if (!isAllowedOrigin(e.origin)) return;
   const reply = (msg) => { try { e.source && e.source.postMessage(msg, e.origin); } catch {} };
   if (d.type === "tkb-ping") reply({ type: "tkb-ready" });
-  else if (d.type === "tkb-status") setStatus(String(d.text || ""));
+  else if (d.type === "tkb-status") {
+    const t = String(d.text || "");
+    $("#status").textContent = t;
+    toast(t, /⚠️/.test(t) ? 9000 : 2500);
+  }
   else if (d.type === "tkb-video") {
-    const data = d.buffer instanceof Blob ? d.buffer : new Blob([d.buffer], { type: "video/mp4" });
-    if (!data.size) return;
-    addVideo({ id: d.id, author: d.author, title: d.title, blob: data.type ? data : new Blob([data], { type: "video/mp4" }) });
-    reply({ type: "tkb-ack", id: d.id });
+    const blob = d.buffer instanceof Blob ? d.buffer : new Blob([d.buffer], { type: "video/mp4" });
+    if (!blob.size) return;
+    recevoir({ id: d.id, author: d.author, title: d.title, blob }).then(() => reply({ type: "tkb-ack", id: d.id }));
   }
 });
-// Le userscript envoie « tkb-ping » jusqu'à recevoir « tkb-ready ».
 
-$("file").addEventListener("change", (e) => {
-  for (const f of e.target.files) {
-    addVideo({ id: safe(f.name.replace(/\.[^.]+$/, "")) + "_" + f.size, title: f.name, blob: f });
-  }
-  e.target.value = "";
+$("#file").addEventListener("change", async (e) => {
+  for (const f of e.target.files) await recevoir({ id: safe(f.name.replace(/\.[^.]+$/, "")) + "_" + f.size, title: f.name, blob: f });
+  e.target.value = ""; fermerListe();
 });
 
-// ---------- Liste des vidéos ----------
-function renderVideos() {
-  $("vcount").textContent = videos.length;
-  $("vempty").hidden = videos.length > 0;
-  $("vlist").replaceChildren(...videos.map((v) => {
-    const li = el("li", { className: v === current ? "active" : "" },
-      el("div", { className: "vname", textContent: v.author ? "@" + v.author : v.title || v.id }),
-      el("div", { className: "vmeta", textContent: `${(v.blob.size / 1e6).toFixed(1)} Mo · ${v.segments.length} segment(s)` }));
-    li.addEventListener("click", () => select(v));
-    return li;
-  }));
-}
-
-function select(v) {
-  current = v;
-  pendingStart = null;
-  previewEnd = null;
-  $("stage").hidden = false;
-  video.src = v.url;
-  video.load();
-  renderVideos();
-  renderSegments();
-  renderPending();
-}
-
-// ---------- Lecteur ----------
-video.addEventListener("loadedmetadata", () => {
-  seek.max = video.duration || 0;
-  $("tdur").textContent = fmt(video.duration);
-  renderSegments();
-});
-video.addEventListener("timeupdate", () => {
-  if (!seek.matches(":active")) seek.value = video.currentTime;
-  $("tcur").textContent = fmt(video.currentTime);
-  if (previewEnd != null && video.currentTime >= previewEnd) { video.pause(); previewEnd = null; }
-  renderPending();
-});
-video.addEventListener("play", () => ($("play").textContent = "❚❚"));
-video.addEventListener("pause", () => ($("play").textContent = "▶"));
-seek.addEventListener("input", () => { video.currentTime = Number(seek.value); });
-
-const nudge = (d) => { video.pause(); video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + d)); };
-$("play").addEventListener("click", () => { previewEnd = null; video.paused ? video.play() : video.pause(); });
-$("back").addEventListener("click", () => nudge(-0.1));
-$("fwd").addEventListener("click", () => nudge(0.1));
-$("back1").addEventListener("click", () => nudge(-1));
-$("fwd1").addEventListener("click", () => nudge(1));
-
-// ---------- Segments ----------
-function saveSegments() {
-  if (!current) return;
-  store.set("tkb_seg_" + current.id, current.segments);
-  renderSegments();
-  renderVideos();
-}
-
-function markIn() {
-  pendingStart = video.currentTime;
-  renderPending();
-}
-function markOut() {
-  if (!current) return;
-  let s = pendingStart ?? 0;
-  let e = video.currentTime;
-  if (e < s) [s, e] = [e, s];
-  if (e - s < 0.2) { setStatus("Segment trop court (min 0,2 s)"); return; }
-  current.segments.push({ start: +s.toFixed(3), end: +e.toFixed(3), name: "" });
-  current.segments.sort((a, b) => a.start - b.start);
-  pendingStart = null;
-  renderPending();
-  saveSegments();
-}
-$("markIn").addEventListener("click", markIn);
-$("markOut").addEventListener("click", markOut);
-
-document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input[type=text]")) return;
-  if (e.key === "i") markIn();
-  else if (e.key === "o") markOut();
-  else if (e.key === " ") { e.preventDefault(); $("play").click(); }
-  else if (e.key === "ArrowLeft") nudge(e.shiftKey ? -1 : -0.1);
-  else if (e.key === "ArrowRight") nudge(e.shiftKey ? 1 : 0.1);
-});
-
-function renderPending() {
-  const p = $("tpending");
-  const armed = pendingStart != null && video.duration;
-  $("markIn").classList.toggle("armed", pendingStart != null);
-  $("pending").hidden = pendingStart == null;
-  if (pendingStart != null) $("pending").textContent = `Début marqué à ${fmt(pendingStart)} — place-toi à la fin puis « Fin ici ».`;
-  p.hidden = !armed;
-  if (armed) {
-    const a = Math.min(pendingStart, video.currentTime), b = Math.max(pendingStart, video.currentTime);
-    p.style.left = (a / video.duration) * 100 + "%";
-    p.style.width = ((b - a) / video.duration) * 100 + "%";
-  }
-}
-
-function renderSegments() {
-  const segs = current ? current.segments : [];
-  const dur = video.duration || 0;
-  $("scount").textContent = segs.length;
-  $("tsegs").replaceChildren(...(dur ? segs.map((s) => {
-    const d = el("div");
-    d.style.left = (s.start / dur) * 100 + "%";
-    d.style.width = ((s.end - s.start) / dur) * 100 + "%";
-    return d;
-  }) : []));
-  $("slist").replaceChildren(...segs.map((s, i) => {
-    const name = el("input", { type: "text", value: s.name, placeholder: `Segment ${i + 1}` });
-    name.addEventListener("change", () => { s.name = name.value.trim(); store.set("tkb_seg_" + current.id, current.segments); });
-    const play = el("button", { className: "btn small", textContent: "▶" });
-    play.setAttribute("aria-label", "Prévisualiser");
-    play.addEventListener("click", () => { video.currentTime = s.start; previewEnd = s.end; video.play(); });
-    const del = el("button", { className: "btn small", textContent: "✕" });
-    del.setAttribute("aria-label", "Supprimer");
-    del.addEventListener("click", () => { current.segments.splice(i, 1); saveSegments(); });
-    return el("li", {}, el("span", { className: "sdot" }), name,
-      el("span", { className: "stime", textContent: `${fmt(s.start)} → ${fmt(s.end)}` }), play, del);
-  }));
-  updateExportButton();
-}
-
-function updateExportButton() {
-  const all = $("exportAll").checked;
-  const n = all ? videos.reduce((a, v) => a + v.segments.length, 0) : current ? current.segments.length : 0;
-  $("export").disabled = exporting || n === 0;
-  $("export").textContent = exporting ? "Export en cours…" : `Exporter ${n} segment${n > 1 ? "s" : ""}`;
-}
-$("exportAll").addEventListener("change", updateExportButton);
-
-// ---------- Export (ffmpeg.wasm) ----------
-async function getFFmpeg() {
-  if (ffmpeg) return ffmpeg;
-  setStatus("Chargement du moteur de découpe (≈ 31 Mo, une seule fois)…");
-  const f = new FFmpeg();
-  const base = new URL("./vendor/ffmpeg/core/", location.href).href;
-  await f.load({ coreURL: base + "ffmpeg-core.js", wasmURL: base + "ffmpeg-core.wasm" });
-  ffmpeg = f;
-  return f;
-}
-
-async function exportSegments() {
-  if (exporting) return;
-  const list = $("exportAll").checked ? videos.filter((v) => v.segments.length) : current ? [current] : [];
-  const total = list.reduce((a, v) => a + v.segments.length, 0);
-  if (!total) return;
-  exporting = true;
-  updateExportButton();
-  video.pause();
-  let done = 0;
-  try {
-    const ff = await getFFmpeg();
-    for (const v of list) {
-      const input = "in_" + safe(v.id) + ".mp4";
-      await ff.writeFile(input, new Uint8Array(await v.blob.arrayBuffer()));
-      for (let i = 0; i < v.segments.length; i++) {
-        const s = v.segments[i];
-        setStatus(`Découpe ${++done}/${total}…`);
-        const label = s.name ? safe(s.name) : `seg${i + 1}`;
-        const out = `${safe(v.author || "tiktok")}_${safe(v.id)}_${label}_${s.start.toFixed(1)}-${s.end.toFixed(1)}.mp4`;
-        const code = await ff.exec([
-          "-ss", s.start.toFixed(3), "-to", s.end.toFixed(3), "-i", input,
-          "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
-          "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", out
-        ]);
-        if (code !== 0) throw new Error(`ffmpeg a échoué (code ${code}) sur ${out}`);
-        const data = await ff.readFile(out);
-        await ff.deleteFile(out);
-        addResult(new File([data], out, { type: "video/mp4" }));
-      }
-      await ff.deleteFile(input);
-    }
-    setStatus(`✓ ${total} fichier(s) prêt(s)`);
-  } catch (err) {
-    console.error(err);
-    setStatus("⚠️ " + (err && err.message ? err.message : err));
-  } finally {
-    exporting = false;
-    updateExportButton();
-  }
-}
-$("export").addEventListener("click", exportSegments);
-
-const canShareFiles = (files) => {
-  try { return !!(navigator.canShare && navigator.canShare({ files })); } catch { return false; }
-};
-
-function addResult(file) {
-  results.push(file);
-  const url = URL.createObjectURL(file);
-  const dl = el("a", { className: "btn small primary", href: url, download: file.name, textContent: "Télécharger" });
-  const li = el("li", {},
-    el("span", { className: "rname", textContent: file.name }),
-    el("span", { className: "rsize", textContent: (file.size / 1e6).toFixed(1) + " Mo" }), dl);
-  if (canShareFiles([file])) {
-    const sh = el("button", { className: "btn small", textContent: "Partager" });
-    sh.addEventListener("click", () => navigator.share({ files: [file] }).catch(() => {}));
-    li.append(sh);
-  }
-  $("rlist").append(li);
-  $("results").hidden = false;
-  $("shareAll").hidden = !canShareFiles(results);
-}
-$("shareAll").addEventListener("click", () => navigator.share({ files: results.slice() }).catch(() => {}));
-
-// Exposé pour les tests automatisés.
-window.__tkb = { videos, results, get ready() { return true; } };
+// ---------------------------------------------------------------- démarrage
+function exposer() { window.__tkb = { get videos() { return videos; }, get clips() { return clips; }, get cur() { return cur; } }; }
+(async () => {
+  const [vs, cs] = await Promise.all([db.all("videos"), db.all("clips")]);
+  for (const x of vs.sort((a, b) => a.ajout - b.ajout)) if (!videos.some((y) => y.id === x.id)) videos.push(x);
+  for (const c of cs) if (videos.some((x) => x.id === c.videoId)) clips.push(c);
+  clips.sort((a, b) => (a.videoId === b.videoId ? a.n - b.n : 0));
+  exposer();
+  if (!cur) { const p = videos.find((x) => !x.statut); p ? ouvrir(p) : afficherFini(); }
+  if (videos.some((x) => x.coupe === "attente" || x.coupe === "encours")) lancerFile();
+  window.__tkbReady = true;
+})();
