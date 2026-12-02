@@ -2,7 +2,7 @@
 // @name         TikTok B-roll
 // @namespace    https://nimpetperso-stack.github.io/tiktok-broll/
 // @description  Sélectionne des vidéos TikTok et découpe-les directement sur l'iPad (sans serveur).
-// @version      2.0.1
+// @version      2.0.2
 // @match        https://www.tiktok.com/*
 // @match        https://m.tiktok.com/*
 // @grant        GM.xmlHttpRequest
@@ -366,7 +366,9 @@
   goBtn.addEventListener("click", async () => {
     if (busy || !count()) return;
     // window.open doit être appelé directement dans le geste (sinon Safari bloque la fenêtre).
-    const win = window.open(EDITOR_URL, "tkb-editor");
+    // Toujours un NOUVEL onglet : sur iPad, réutiliser un onglet nommé le recharge en arrière-plan
+    // sans l'afficher. L'éditeur ferme lui-même l'ancien onglet (BroadcastChannel) et garde tout (IndexedDB).
+    const win = window.open(EDITOR_URL, "_blank");
     if (!win) { refreshBar("⚠️ Autorise les fenêtres pop-up pour tiktok.com"); return; }
     busy = true;
     const failed = [];
@@ -405,6 +407,9 @@
       return;
     }
     busy = false;
-    refreshBar(failed.length ? `⚠️ ${failed.length} échec(s) — réessayer (${count()})` : undefined);
+    if (failed.length) { refreshBar(`⚠️ ${failed.length} échec(s) — réessayer (${count()})`); return; }
+    const sent = entries.length;
+    refreshBar(`✓ ${sent} vidéo${sent > 1 ? "s" : ""} envoyée${sent > 1 ? "s" : ""} — onglet « Découpe B-roll »`);
+    setTimeout(() => { if (!busy) refreshBar(); }, 8000);
   });
 })();

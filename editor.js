@@ -331,6 +331,7 @@ async function lancerFile() {
   fileActive = true;
   try {
     for (;;) {
+      if (remplace) return;
       const x = videos.find((y) => y.coupe === "attente" || y.coupe === "encours");
       if (!x) break;
       x.coupe = "encours"; dessinerListe();
@@ -353,6 +354,7 @@ async function lancerFile() {
           faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
         }
         await ff.deleteFile(input).catch(() => {});
+        if (remplace) return; // un autre onglet a repris la main (il relance la découpe)
         if (x.coupe !== "encours") continue; // revalidée entre-temps : on recommence
         for (const c of faits) { clips.push(c); await db.put("clips", c); }
         x.coupe = "ok";
@@ -466,6 +468,22 @@ $("#file").addEventListener("change", async (e) => {
   for (const f of e.target.files) await recevoir({ id: safe(f.name.replace(/\.[^.]+$/, "")) + "_" + f.size, title: f.name, blob: f });
   e.target.value = ""; fermerListe();
 });
+
+// ---------------------------------------------------------------- un seul onglet éditeur
+// Chaque « Découper » ouvre un nouvel onglet (pour qu'il passe au premier plan sur iPad).
+// Le nouvel onglet prévient les anciens, qui s'arrêtent et se ferment : tout est déjà dans IndexedDB.
+let remplace = false;
+try {
+  const bc = new BroadcastChannel("tkb-broll");
+  bc.onmessage = (e) => {
+    if (!e.data || e.data.type !== "nouvel-editeur" || remplace) return;
+    remplace = true;
+    v.pause();
+    document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#121316;color:#eef0f4;font:17px -apple-system,system-ui,sans-serif"><div style="font-size:48px">↗️</div><b>L'éditeur est ouvert dans un autre onglet.</b><span style="color:#959ba7">Tu peux fermer celui-ci.</span></div>`;
+    try { window.close(); } catch {}
+  };
+  bc.postMessage({ type: "nouvel-editeur", t: Date.now() });
+} catch {}
 
 // ---------------------------------------------------------------- démarrage
 function exposer() { window.__tkb = { get videos() { return videos; }, get clips() { return clips; }, get cur() { return cur; } }; }
