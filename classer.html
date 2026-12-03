@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121316">
+<title>Classer ma bibliothèque B-roll</title>
+<link rel="stylesheet" href="editor.css">
+<style>
+ html,body{height:auto;min-height:100%;-webkit-user-select:auto;user-select:auto}
+ #page{max-width:1200px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px 120px}
+ h1{font-size:22px;margin:4px 0 4px;display:flex;align-items:center;gap:10px}
+ h1 a{font-size:14px;color:var(--mut);margin-left:auto;text-decoration:none}
+ .mut{color:var(--mut);font-size:14px}
+ .barre{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;align-items:center}
+ .barre label.bouton,.barre button{min-height:46px}
+ label.bouton{display:inline-flex;align-items:center;justify-content:center;padding:0 16px;border-radius:12px;cursor:pointer}
+ #grille{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+ .carte{background:var(--pan);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column;border:2px solid transparent}
+ .carte.ok{border-color:#1f4d33}
+ .vig{position:relative;height:280px;overflow:hidden;background:#000;flex:none}
+ .vig img{display:block;width:100%;height:100%;object-fit:cover}
+ .num{position:absolute;top:8px;left:8px;background:var(--acc);color:#fff;font-weight:800;border-radius:9px;padding:2px 9px;font-size:15px}
+ .nb{position:absolute;bottom:8px;right:8px;background:#000a;color:#fff;border-radius:8px;padding:2px 8px;font-size:12px}
+ .corps{padding:10px;display:flex;flex-direction:column;gap:8px}
+ .src{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .corps input{font:inherit;color:var(--txt);background:var(--pan2);border:1.5px solid var(--ligne);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+ .corps input:focus{outline:none;border-color:var(--acc)}
+ .chips{display:flex;flex-wrap:wrap;gap:5px}
+ .chips button{min-height:30px;padding:0 10px;font-size:12px;border-radius:15px}
+ .chips button.on{background:var(--acc);color:#fff}
+ #coller{display:none;margin:10px 0}
+ #coller textarea{width:100%;min-height:140px;font:13px ui-monospace,monospace;background:var(--pan2);color:var(--txt);border:1.5px solid var(--ligne);border-radius:12px;padding:10px}
+ .seg3{margin:0}
+ .seg3 button{white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="page">
+ <h1>🏷️ Classer ma bibliothèque <a href="editor.html">← Découpe</a></h1>
+ <p class="mut">Choisis tous tes B-roll (dans Fichiers : « Sélectionner » → tout). Rien n'est envoyé : tout reste sur l'iPad.
+  Les clips d'une même vidéo TikTok sont regroupés : tu tagues une fois par vidéo. Les fichiers ne sont pas renommés (DaVinci garde ses liens) :
+  les tags partent dans <b>tags-broll.json</b>, à charger dans voix-off avec ta bibliothèque.</p>
+ <div class="barre">
+  <label class="acc bouton" for="fichiers">Choisir les B-roll</label>
+  <input id="fichiers" type="file" accept="video/*,.mp4,.mov" multiple hidden>
+  <div class="seg3" id="filtre"><button data-f="tous" class="on">Tous</button><button data-f="aclasser">À classer</button></div>
+  <button id="exporter" class="ok" disabled>Exporter tags-broll.json</button>
+  <label class="ghost bouton" for="importer">Importer un .json</label>
+  <input id="importer" type="file" accept=".json,application/json" hidden>
+  <button id="planche" class="ghost" disabled>Planche pour Claude</button>
+  <button id="collerBtn" class="ghost">Coller les propositions</button>
+ </div>
+ <div id="etat" class="mut"></div>
+ <div id="coller">
+  <p class="mut">Colle ici la réponse de Claude (lignes « 12: brochet balam attaque » ou JSON), puis « Appliquer ».</p>
+  <textarea id="collerTxt"></textarea>
+  <div class="barre"><button id="appliquer" class="acc">Appliquer</button></div>
+ </div>
+ <div id="grille"></div>
+</div>
+<div id="toast"></div>
+<script type="module" src="classer.js"></script>
+</body>
+</html>

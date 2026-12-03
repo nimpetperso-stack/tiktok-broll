@@ -5,6 +5,9 @@ Ce dépôt sert à sélectionner des vidéos TikTok, à les découper et à enre
 - Installation : https://nimpetperso-stack.github.io/tiktok-broll/
 - Userscript : https://nimpetperso-stack.github.io/tiktok-broll/tiktok-broll.user.js
 - Éditeur : https://nimpetperso-stack.github.io/tiktok-broll/editor.html
+- Classer ma bibliothèque (tags des B-roll, pour le montage automatique de voix-off) : https://nimpetperso-stack.github.io/tiktok-broll/classer.html
+
+Tags : dans l'éditeur, les tags d'une vidéo sont mis en tête du nom de ses clips (`brochet-balam__auteur_id_clip01.mp4`). Pour les B-roll déjà faits, « Classer » exporte `tags-broll.json` sans renommer les fichiers.
 
 La découpe se fait dans le navigateur avec [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (MIT, core LGPL/GPL), en `-c copy`, donc sans ré-encodage.
 Le code source et les tests se trouvent dans le dépôt privé `tiktok-broll-api` (dossier `site/`).

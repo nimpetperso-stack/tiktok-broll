@@ -138,3 +138,11 @@ body{background:var(--bg)}
 #rlist .fait{color:var(--ok);font-size:13px;flex:none}
 .statut{margin:-6px 16px 12px;font-size:13px;color:var(--seg)}
 .statut:empty{display:none}
+
+/* ---- tags ---- */
+#tagsRang{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
+#tags{font:inherit;color:var(--txt);background:var(--pan2);border:1.5px solid var(--ligne);border-radius:12px;min-height:48px;padding:0 14px;width:100%;-webkit-user-select:text;user-select:text}
+#tags:focus{outline:none;border-color:var(--acc)}
+#tagChips{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+#tagChips button{min-height:34px;padding:0 12px;font-size:13px;border-radius:17px;flex:none;background:var(--pan2)}
+#tagChips button.on{background:var(--acc);color:#fff}

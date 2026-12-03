@@ -3,6 +3,7 @@
 //  - IndexedDB (vidéos reçues, clips, statuts), - vignettes générées dans le navigateur,
 //  - une file de découpe ffmpeg.wasm (coupe précise, ré-encodage H.264, sans son par défaut).
 import { FFmpeg } from "./vendor/ffmpeg/esm/index.js";
+import { parseTags, prefixe, vocab, retenir } from "./tags.js";
 
 // ---------------------------------------------------------------- réglages
 const ALLOWED_ORIGINS = ["https://www.tiktok.com", "https://m.tiktok.com", "https://tiktok.com"];
@@ -25,7 +26,7 @@ const safe = (s) => String(s || "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g
 const pl = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
 // ---------------------------------------------------------------- stockage (IndexedDB)
-// videos : {id, nom, author, blob, ajout, statut: ""|"fait"|"rejete", segments:[[a,b]], son, coupe: ""|"attente"|"encours"|"ok"|"erreur", bande}
+// videos : {id, nom, author, blob, ajout, statut: ""|"fait"|"rejete", segments:[[a,b]], son, coupe: ""|"attente"|"encours"|"ok"|"erreur", bande, tags:[...]}
 // clips  : {key, videoId, n, nom, blob, enregistre}
 const db = (() => {
   let p = null;
@@ -131,11 +132,37 @@ $("#finiListe").onclick = () => {
   dessinerListe(); $("#cote").classList.add("ouvert");
 };
 
+// ---------------------------------------------------------------- tags de la vidéo (dans le nom des clips)
+function afficherTags() {
+  const t = (cur && cur.tags) || [];
+  $("#tags").value = t.join(" ");
+  const box = $("#tagChips"); box.innerHTML = "";
+  for (const w of vocab().slice(0, 40)) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = w; b.classList.toggle("on", t.includes(w));
+    b.onclick = () => {
+      if (!cur) return;
+      const cu = cur.tags || [];
+      cur.tags = cu.includes(w) ? cu.filter((y) => y !== w) : [...cu, w];
+      sauverTags();
+    };
+    box.append(b);
+  }
+}
+function sauverTags() {
+  if (!cur) return;
+  retenir(cur.tags || []);
+  db.put("videos", cur);
+  afficherTags();
+}
+$("#tags").addEventListener("change", () => { if (cur) { cur.tags = parseTags($("#tags").value); sauverTags(); } });
+$("#tags").addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") e.target.blur(); });
+
 // ---------------------------------------------------------------- ouvrir une vidéo
 function ouvrir(x) {
   $("#fini").classList.remove("vis");
   cur = x; segs = (x.segments || []).map((s) => s.slice()); sel = segs.length - 1; finSeg = null;
   $("#titre .n").textContent = nomCourt(x);
+  afficherTags();
   $("#titre .s").textContent = x.statut === "fait" ? "Déjà découpé — tu peux modifier puis revalider" : x.statut === "rejete" ? "Écarté" : `${(x.blob.size / 1e6).toFixed(1)} Mo · ${x.id}`;
   urlCourante = urlDe(x);
   v.src = urlCourante; v.playbackRate = vit;
@@ -228,6 +255,7 @@ async function enregistrer(st) {
   x.statut = st;
   x.segments = st === "fait" ? segs.map((s) => s.slice()) : [];
   x.son = son;
+  x.tags = parseTags($("#tags").value); retenir(x.tags);
   // les anciens clips de cette vidéo sont remplacés
   for (const c of clips.filter((c) => c.videoId === x.id)) db.del("clips", c.key);
   clips = clips.filter((c) => c.videoId !== x.id);
@@ -342,7 +370,8 @@ async function lancerFile() {
         const faits = [];
         for (let i = 0; i < x.segments.length; i++) {
           const [a, b] = x.segments[i];
-          const nom = `${safe(x.author || "tiktok")}_${safe(x.id)}_clip${String(i + 1).padStart(2, "0")}.mp4`;
+          // tags en tête du nom : voix-off les relit dans l'export DaVinci pour choisir les B-roll
+          const nom = `${prefixe(x.tags || [])}${safe(x.author || "tiktok")}_${safe(x.id)}_clip${String(i + 1).padStart(2, "0")}.mp4`;
           const cmd = ["-ss", a.toFixed(3), "-i", input, "-t", (b - a).toFixed(3),
             "-map", "0:v:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart"];
