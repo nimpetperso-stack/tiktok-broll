@@ -33,8 +33,9 @@ export function prefixe(tags) {
 }
 
 // Nom de fichier -> { source, tags } ; source = vidéo d'origine (les clipNN d'une même vidéo la partagent)
+// (« clip02 2.mp4 » = copie faite par l'app Fichiers : même clip que « clip02.mp4 »)
 export function lireNom(nom) {
-  const base = String(nom).replace(/\.[^.]+$/, "");
+  const base = String(nom).replace(/\.[^.]+$/, "").replace(/ \d+$/, "");
   const m = base.match(/^(?:([a-z0-9-]+)__)?(.+?)(?:_clip\d+)?$/i);
   return { source: m ? m[2] : base, tags: m && m[1] ? m[1].split("-").filter(Boolean) : [] };
 }
