@@ -35,12 +35,40 @@
  #coller textarea{width:100%;min-height:140px;font:13px ui-monospace,monospace;background:var(--pan2);color:var(--txt);border:1.5px solid var(--ligne);border-radius:12px;padding:10px}
  .seg3{margin:0}
  .seg3 button{white-space:nowrap}
+ /* ---- mode rapide : une vidéo à la fois, en grand ---- */
+ #rapide{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column;
+  padding:calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 14px);gap:10px}
+ #rapide[hidden]{display:none}
+ #toast{z-index:60}
+ .rhaut{display:flex;align-items:center;gap:10px}
+ .rhaut button{min-height:44px;font-size:14px}
+ .rprog{flex:1;height:8px;background:var(--pan3);border-radius:4px;overflow:hidden}
+ .rprog b{display:block;height:100%;background:var(--ok);width:0;transition:width .3s}
+ #rNum{font-weight:700;font-variant-numeric:tabular-nums;min-width:74px;text-align:right}
+ .rcorps{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px}
+ .rvid{position:relative;min-height:0;background:#000;border-radius:18px;overflow:hidden}
+ .rvid video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+ #rClip{position:absolute;left:10px;bottom:10px;background:#000b;color:#fff;border-radius:9px;padding:4px 10px;font-size:13px;pointer-events:none}
+ .rtags{overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;padding-right:2px}
+ .rg h3{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+ .rg div{display:flex;flex-wrap:wrap;gap:8px}
+ .rg button{min-height:54px;font-size:17px;padding:0 18px;border-radius:14px}
+ .rg button.on{background:var(--acc);color:#fff;font-weight:700}
+ #rAutre{font:inherit;font-size:17px;color:var(--txt);background:var(--pan2);border:1.5px solid var(--ligne);border-radius:14px;min-height:54px;padding:0 14px;width:100%}
+ #rSrc{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .rbas{display:flex;gap:10px}
+ .rbas button{min-height:64px;font-size:18px}
+ #rOk{flex:2}#rMeme{flex:1.4}#rPasser{flex:1}#rPrec{width:64px;padding:0}
+ #rFin{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:var(--bg);text-align:center}
+ #rFin[hidden]{display:none}
+ #rFin button{min-width:300px;min-height:64px;font-size:18px}
+ @media (max-aspect-ratio:1/1){.rcorps{grid-template-columns:1fr;grid-template-rows:minmax(0,44vh) minmax(0,1fr)}#rMeme{font-size:15px}}
 </style>
 </head>
 <body>
 <div id="page">
  <h1>🏷️ Classer ma bibliothèque <a href="editor.html">← Découpe</a></h1>
- <p class="mut">Choisis tous tes B-roll (dans Fichiers : « Sélectionner » → tout). Rien n'est envoyé : tout reste sur l'iPad.
+ <p class="mut">Choisis tous tes B-roll (dans Fichiers : « Sélectionner » → tout) : ils s'affichent un par un, en grand. Touche les tags, puis « Valider ». Rien n'est envoyé : tout reste sur l'iPad.
   Les clips d'une même vidéo TikTok sont regroupés : tu tagues une fois par vidéo. Les fichiers ne sont pas renommés (DaVinci garde ses liens) :
   les tags partent dans <b>tags-broll.json</b>, à charger dans voix-off avec ta bibliothèque.</p>
  <div class="barre">
@@ -50,6 +78,7 @@
   <button id="exporter" class="ok" disabled>Exporter tags-broll.json</button>
   <label class="ghost bouton" for="importer">Importer un .json</label>
   <input id="importer" type="file" accept=".json,application/json" hidden>
+  <button id="reprendre" class="acc" disabled>▶ Classer une par une</button>
   <button id="planche" class="ghost" disabled>Planche pour Claude</button>
   <button id="collerBtn" class="ghost">Coller les propositions</button>
  </div>
@@ -60,6 +89,31 @@
   <div class="barre"><button id="appliquer" class="acc">Appliquer</button></div>
  </div>
  <div id="grille"></div>
+</div>
+<div id="rapide" hidden>
+ <div class="rhaut">
+  <button id="rFermer" class="ghost">▦ Vue d'ensemble</button>
+  <div class="rprog"><b></b></div>
+  <span id="rNum"></span>
+  <button id="rExport" class="ok">Exporter</button>
+ </div>
+ <div class="rcorps">
+  <div class="rvid"><video id="rVideo" muted playsinline autoplay loop preload="auto"></video><span id="rClip"></span></div>
+  <div class="rtags"><div id="rSrc"></div><div id="rGroupes"></div>
+   <input id="rAutre" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Autre tag… (Entrée)"></div>
+ </div>
+ <div class="rbas">
+  <button id="rPrec" class="ghost" aria-label="Précédente">←</button>
+  <button id="rPasser" class="ghost">Passer</button>
+  <button id="rMeme">Comme la précédente</button>
+  <button id="rOk" class="acc">Valider →</button>
+ </div>
+ <div id="rFin" hidden>
+  <h2 style="font-size:28px;margin:0">Tout est classé ✓</h2>
+  <p class="mut" id="rFinTxt"></p>
+  <button id="rFinExport" class="ok">Exporter tags-broll.json</button>
+  <button id="rFinVoir" class="ghost">Revoir les vidéos</button>
+ </div>
 </div>
 <div id="toast"></div>
 <script type="module" src="classer.js"></script>

@@ -1,6 +1,6 @@
 // Classer ma bibliothèque B-roll : une vignette par vidéo source, des tags, export tags-broll.json.
 // Tout se passe sur l'iPad (aucun envoi). Les tags déjà présents dans les noms de fichiers sont repris.
-import { parseTags, vocab, retenir, lireNom } from "./tags.js";
+import { parseTags, vocab, retenir, lireNom, GROUPES } from "./tags.js";
 
 const $ = (s) => document.querySelector(s);
 const KEY = "tkb-classement";            // { source: [tags] } — gardé entre deux visites
@@ -30,7 +30,9 @@ $("#fichiers").onchange = async (e) => {
   groupes.forEach((g, i) => { g.num = i + 1; g.fichiers.sort((a, b) => a.name.localeCompare(b.name)); });
   sauver(); dessiner();
   toast(`${pl(files.length, "clip")} · ${pl(groupes.length, "vidéo source")}`);
-  await vignettes();
+  // directement en grand, sur la première vidéo pas encore classée
+  const i = groupes.findIndex((g) => !(classement[g.source] || []).length);
+  ouvrir(i < 0 ? 0 : i);
 };
 
 // Vignette : image à ~1 s du premier clip (ou au milieu s'il est court)
@@ -56,7 +58,9 @@ function vignette(file) {
     v.src = url;
   });
 }
-async function vignettes() {
+let vigEnCours = null;
+function vignettes() { return vigEnCours || (vigEnCours = vignettesTout().finally(() => { vigEnCours = null; })); }
+async function vignettesTout() {
   let n = 0;
   for (const g of groupes) {
     if (g.vig) continue;
@@ -76,6 +80,7 @@ function majEtat() {
   $("#etat").textContent = groupes.length ? `${faits} / ${groupes.length} vidéos classées · ${pl(clips, "clip")}` : "";
   $("#exporter").disabled = !faits;
   $("#planche").disabled = !groupes.length;
+  $("#reprendre").disabled = !groupes.length;
 }
 function dessiner() {
   const box = $("#grille"); box.innerHTML = "";
@@ -116,13 +121,14 @@ function telecharger(blob, nom) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nom; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$("#exporter").onclick = () => {
+function exporter() {
   const sources = {}, fichiers = {};
   for (const [s, t] of Object.entries(classement)) if (t && t.length) sources[s] = t;
   for (const g of groupes) for (const f of g.fichiers) if (sources[g.source]) fichiers[f.name] = sources[g.source];
   const json = JSON.stringify({ version: 1, date: new Date().toISOString(), sources, fichiers }, null, 1);
   telecharger(new Blob([json], { type: "application/json" }), "tags-broll.json");
-};
+}
+$("#exporter").onclick = exporter;
 $("#importer").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
@@ -137,8 +143,10 @@ $("#importer").onchange = async (e) => {
 // ---------------------------------------------------------------- planche pour Claude (vignettes numérotées)
 $("#planche").onclick = async () => {
   const COLS = 8, ROWS = 8, W = 150, H = 266, LBL = 26, PAR = COLS * ROWS;
+  toast("Préparation des vignettes…");
+  await vignettes();
   const liste = groupes.filter((g) => g.vig);
-  if (!liste.length) return toast("Vignettes pas encore prêtes");
+  if (!liste.length) return toast("Vignettes impossibles à créer");
   for (let p = 0; p * PAR < liste.length; p++) {
     const part = liste.slice(p * PAR, (p + 1) * PAR), rows = Math.ceil(part.length / COLS);
     const c = document.createElement("canvas"); c.width = COLS * W; c.height = rows * (H + LBL);
@@ -172,5 +180,106 @@ $("#appliquer").onclick = () => {
   retenir([...new Set(Object.values(classement).flat())]);
   sauver(); dessiner(); toast(`${pl(n, "vidéo")} classée${n > 1 ? "s" : ""}`);
 };
+
+// ---------------------------------------------------------------- mode rapide : une vidéo en grand, gros boutons
+let cur = -1, clipIdx = 0, url = null, dernier = [];
+const R = (q) => document.querySelector("#rapide " + q);
+
+const tagsDe = (g) => classement[g.source] || [];
+function poser(t) {
+  classement[groupes[cur].source] = t; sauver();
+  dessinerTags();
+}
+function boutonsTags() {
+  const box = R("#rGroupes"); box.innerHTML = "";
+  const connus = new Set(GROUPES.flatMap(([, l]) => l));
+  const perso = [...new Set([...vocab(), ...Object.values(classement).flat()])].filter((t) => !connus.has(t)).slice(0, 20);
+  for (const [nom, liste] of perso.length ? [["Mes tags", perso], ...GROUPES] : GROUPES) {
+    const d = document.createElement("div"); d.className = "rg";
+    d.innerHTML = `<h3>${nom}</h3><div></div>`;
+    for (const t of liste) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.dataset.t = t;
+      b.onclick = () => { const s = tagsDe(groupes[cur]); poser(s.includes(t) ? s.filter((x) => x !== t) : [...s, t]); };
+      d.lastElementChild.append(b);
+    }
+    box.append(d);
+  }
+}
+function dessinerTags() {
+  const t = tagsDe(groupes[cur]);
+  if (t.some((x) => !R(`#rGroupes button[data-t="${CSS.escape(x)}"]`))) boutonsTags();   // tag tapé à la main : il rejoint « Mes tags »
+  for (const b of R("#rGroupes").querySelectorAll("button")) b.classList.toggle("on", t.includes(b.dataset.t));
+  R("#rMeme").disabled = !dernier.length;
+  R("#rMeme").textContent = dernier.length ? "= " + dernier.slice(0, 3).join(" ") : "Comme la précédente";
+  const faits = groupes.filter((g) => tagsDe(g).length).length;
+  R(".rprog b").style.width = (100 * faits / Math.max(1, groupes.length)) + "%";
+  R("#rExport").textContent = `Exporter (${faits})`;
+}
+function montrerClip() {
+  const g = groupes[cur], n = g.fichiers.length, f = g.fichiers[clipIdx % n];
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(f);
+  const v = R("#rVideo"); v.src = url; v.play().catch(() => {});
+  R("#rClip").textContent = n > 1 ? `clip ${clipIdx % n + 1} / ${n} · touche la vidéo pour le suivant` : "1 clip";
+}
+function ouvrir(i) {
+  if (!groupes.length) return;
+  cur = Math.max(0, Math.min(groupes.length - 1, i)); clipIdx = 0;
+  $("#rapide").hidden = false; R("#rFin").hidden = true;
+  document.body.style.overflow = "hidden";
+  if (!R("#rGroupes").children.length) boutonsTags();
+  R("#rNum").textContent = `${cur + 1} / ${groupes.length}`;
+  R("#rSrc").textContent = groupes[cur].source;
+  R("#rAutre").value = "";
+  R(".rtags").scrollTop = 0;
+  montrerClip(); dessinerTags();
+}
+// suivante à classer (en repartant du début si besoin) ; « Passer » va simplement à la suivante
+function suivante(aClasser) {
+  for (let k = 1; k <= groupes.length; k++) {
+    const j = cur + k;
+    if (!aClasser && j >= groupes.length) break;
+    if (!aClasser || !tagsDe(groupes[j % groupes.length]).length) return ouvrir(j % groupes.length);
+  }
+  fin();
+}
+function fin() {
+  const faits = groupes.filter((g) => tagsDe(g).length).length;
+  R("#rVideo").pause();
+  R("#rFin").hidden = false;
+  R("#rFinTxt").textContent = `${faits} / ${groupes.length} vidéos classées. Exporte le fichier, puis charge-le dans voix-off (étape Montage).`;
+}
+function fermer() {
+  $("#rapide").hidden = true; document.body.style.overflow = "";
+  const v = R("#rVideo"); v.pause(); v.removeAttribute("src"); v.load();
+  if (url) { URL.revokeObjectURL(url); url = null; }
+  dessiner(); vignettes();
+}
+R("#rOk").onclick = () => {
+  const t = tagsDe(groupes[cur]);
+  if (!t.length) return toast("Touche au moins un tag, ou « Passer »");
+  dernier = t; retenir(t); suivante(true);
+};
+R("#rPasser").onclick = () => suivante(false);
+R("#rPrec").onclick = () => ouvrir(cur - 1);
+R("#rMeme").onclick = () => { if (!dernier.length) return; poser([...dernier]); retenir(dernier); suivante(true); };
+R("#rVideo").onclick = () => { clipIdx++; montrerClip(); };
+R("#rFermer").onclick = fermer;
+R("#rExport").onclick = exporter;
+R("#rFinExport").onclick = exporter;
+R("#rFinVoir").onclick = () => ouvrir(0);
+R("#rAutre").onkeydown = (e) => {
+  e.stopPropagation();
+  if (e.key !== "Enter") return;
+  const t = parseTags(R("#rAutre").value); if (!t.length) return;
+  retenir(t); poser([...new Set([...tagsDe(groupes[cur]), ...t])]); R("#rAutre").value = ""; R("#rAutre").blur();
+};
+document.addEventListener("keydown", (e) => {
+  if ($("#rapide").hidden || e.target.tagName === "INPUT") return;
+  if (e.key === "Enter") { e.preventDefault(); R("#rOk").click(); }
+  else if (e.key === "ArrowRight") R("#rPasser").click();
+  else if (e.key === "ArrowLeft") R("#rPrec").click();
+});
+$("#reprendre").onclick = () => { const i = groupes.findIndex((g) => !tagsDe(g).length); ouvrir(i < 0 ? 0 : i); };
 
 dessiner();

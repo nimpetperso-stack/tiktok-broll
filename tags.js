@@ -7,6 +7,16 @@ export const VOCAB_DEFAUT = [
   "balam", "vnm", "shad", "swimbait", "jerkbait", "spinnerbait", "crankbait", "cuillere", "texas", "dropshot", "leurre",
   "attaque", "touche", "combat", "epuisette", "prise", "lancer", "animation", "relache", "suivi",
   "bateau", "floattube", "bord", "canal", "lac", "riviere", "nuit", "materiel", "moulinet", "canne", "montage",
+  "lifestyle", "illustration",
+];
+
+// Tags rangés par famille, pour l'écran « Classer » (gros boutons)
+export const GROUPES = [
+  ["Poisson", ["brochet", "perche", "sandre", "blackbass", "silure", "truite", "chevesne", "aspe"]],
+  ["Style", ["lifestyle", "illustration", "materiel", "moulinet", "canne", "montage"]],
+  ["Leurre", ["balam", "vnm", "shad", "swimbait", "jerkbait", "spinnerbait", "crankbait", "cuillere", "texas", "dropshot", "leurre"]],
+  ["Moment", ["attaque", "touche", "combat", "epuisette", "prise", "lancer", "animation", "relache", "suivi"]],
+  ["Lieu", ["bateau", "floattube", "bord", "canal", "lac", "riviere", "nuit"]],
 ];
 
 export const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
