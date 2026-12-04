@@ -115,7 +115,7 @@ video{max-width:100%;max-height:100%;display:block;-webkit-touch-callout:none;po
 body{background:var(--bg)}
 .pied{padding:8px 12px 14px;display:flex;flex-direction:column;gap:8px}
 .pied #envoi{margin:0;min-height:56px}
-.pied2{display:flex;gap:8px}
+.pied2{display:flex;gap:8px;flex-wrap:wrap}
 .pied2 > *{flex:1;min-height:44px;font-size:14px;padding:0 8px}
 .bouton{display:inline-flex;align-items:center;justify-content:center;border-radius:12px;cursor:pointer;color:var(--txt)}
 #envoi{margin:0}

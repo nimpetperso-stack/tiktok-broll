@@ -26,7 +26,8 @@
     <button id="voirClips" class="ghost">Clips</button>
     <label class="ghost bouton" for="file">Importer</label>
     <button id="liberer" class="ghost">Libérer</button>
-    <a class="ghost bouton" href="https://voix-off-red.vercel.app/classer.html">Classer</a>
+    <a class="ghost bouton" data-studio="classer" href="https://voix-off-red.vercel.app/classer.html">Classer</a>
+    <a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter →</a>
    </div>
    <input id="file" type="file" accept="video/mp4,video/*" multiple hidden>
   </div>
@@ -38,6 +39,7 @@
    <h2 id="finiTitre">Tout est découpé</h2>
    <p id="finiTxt">Sur TikTok, touche « Sélectionner » sur des vidéos puis « ✂️ Découper » : elles apparaîtront ici toutes seules.</p>
    <button id="finiEnvoi" class="acc">Enregistrer les clips</button>
+   <a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a>
    <button id="finiListe" class="ghost">Revoir les B-roll déjà faits</button>
   </div>
   <div id="haut">
@@ -83,7 +85,8 @@
 <div id="panneau" hidden>
  <div class="boite">
   <div class="boiteHaut"><h2>Clips</h2><button id="fermerPanneau" class="ghost" aria-label="Fermer">✕</button></div>
-  <p class="mut" id="panneauTxt">Touche « Télécharger » ou « Partager → Enregistrer la vidéo ».</p>
+  <p class="mut" id="panneauTxt">« Enregistrer les clips » → <b>Enregistrer dans Fichiers</b> → <b>Sur mon iPad › DaVinci Resolve › DaVinci Resolve Media › B-roll final</b>. Puis « Monter avec ces clips » : ils sont tout de suite dans ton Montage, avec leurs tags.</p>
+  <p><a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a></p>
   <ul id="rlist"></ul>
  </div>
 </div>

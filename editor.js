@@ -344,10 +344,20 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 // ---------------------------------------------------------------- découpe (ffmpeg.wasm, file d'attente)
-let ffmpeg = null, fileActive = false;
+let ffmpeg = null, fileActive = false, journal = null;
+// cadence et taille de la vidéo source, lues dans le journal de ffmpeg (« Video: h264 … 1080x1920 … 30 fps »)
+function infosVideo(msg, info) {
+  if (info.w || !/Video:/.test(msg)) return;
+  const t = msg.match(/ (\d{2,5})x(\d{2,5})[ ,\[]/), f = msg.match(/ ([\d.]+) fps/);
+  if (t) { info.w = +t[1]; info.h = +t[2]; }
+  if (f) info.fps = +f[1];
+  const r = msg.match(/rotate[^\d-]*(-?\d+)|displaymatrix: rotation of (-?[\d.]+)/);
+  if (r && Math.abs(Math.round(+(r[1] || r[2]))) % 180 === 90) [info.w, info.h] = [info.h, info.w];
+}
 async function getFFmpeg() {
   if (ffmpeg) return ffmpeg;
   const f = new FFmpeg();
+  f.on("log", ({ message }) => { if (journal) journal(message); });
   const base = new URL("./vendor/ffmpeg/core/", location.href).href;
   await f.load({ coreURL: base + "ffmpeg-core.js", wasmURL: base + "ffmpeg-core.wasm" });
   ffmpeg = f;
@@ -367,7 +377,8 @@ async function lancerFile() {
         const ff = await getFFmpeg();
         const input = "in_" + safe(x.id) + ".mp4";
         await ff.writeFile(input, new Uint8Array(await x.blob.arrayBuffer()));
-        const faits = [];
+        const faits = [], info = {};
+        journal = (m) => infosVideo(m, info);
         for (let i = 0; i < x.segments.length; i++) {
           const [a, b] = x.segments[i];
           // tags en tête du nom : voix-off les relit dans l'export DaVinci pour choisir les B-roll
@@ -380,8 +391,11 @@ async function lancerFile() {
           if (code !== 0) throw new Error(`ffmpeg ${code}`);
           const data = await ff.readFile(nom);
           await ff.deleteFile(nom);
-          faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
+          // infos pour le Studio voix-off (clip utilisable au montage sans réexporter le .drp)
+          const meta = { dur: +(b - a).toFixed(3), fps: info.fps || 30, w: info.w || 0, h: info.h || 0 };
+          faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, meta, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
         }
+        journal = null;
         await ff.deleteFile(input).catch(() => {});
         if (remplace) return; // un autre onglet a repris la main (il relance la découpe)
         if (x.coupe !== "encours") continue; // revalidée entre-temps : on recommence
@@ -399,6 +413,19 @@ async function lancerFile() {
   } finally { fileActive = false; dessinerListe(); }
 }
 
+// ---------------------------------------------------------------- vers le Studio voix-off (Montage / Mes B-roll)
+// Les clips enregistrés (dans DaVinci Resolve Media › B-roll final) et les tags de leurs vidéos partent dans l'adresse :
+// le Studio les ajoute à la bibliothèque du Montage sans réexporter le .drp.
+const STUDIO = "https://voix-off-red.vercel.app/";
+function lienStudio(page) {
+  const c = clips.filter((k) => k.enregistre && k.meta).map((k) => [k.nom, k.meta.dur, k.meta.fps, k.meta.w, k.meta.h]);
+  const t = {};
+  for (const x of videos) if (x.tags && x.tags.length) t[`${safe(x.author || "tiktok")}_${safe(x.id)}`] = x.tags;
+  const data = encodeURIComponent(JSON.stringify({ c, t }));
+  return page === "classer" ? `${STUDIO}classer.html#tkb=${data}` : `${STUDIO}#montage&tkb=${data}`;
+}
+for (const a of document.querySelectorAll("a[data-studio]")) a.addEventListener("click", () => { a.href = lienStudio(a.dataset.studio); });
+
 // ---------------------------------------------------------------- enregistrer les clips sur l'iPad
 const fichier = (c) => new File([c.blob], c.nom, { type: "video/mp4" });
 const peutPartager = (files) => { try { return !!(navigator.canShare && navigator.canShare({ files })); } catch { return false; } };
@@ -412,7 +439,7 @@ $("#envoi").onclick = async () => {
     try {
       await navigator.share({ files });
       await marquer(list);
-      toast(`${pl(list.length, "clip")} enregistré${list.length > 1 ? "s" : ""} ✓`);
+      toast(`${pl(list.length, "clip")} enregistré${list.length > 1 ? "s" : ""} ✓ · « Monter » pour les utiliser`, 3500);
     } catch (e) { if (!e || e.name !== "AbortError") ouvrirPanneau(); }
   } else ouvrirPanneau();
 };
