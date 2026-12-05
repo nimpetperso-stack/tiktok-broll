@@ -89,8 +89,9 @@ function majStats() {
   $("#prog b").style.width = (n ? faits / n * 100 : 0) + "%";
   const att = videos.filter((x) => x.coupe === "attente" || x.coupe === "encours");
   const enFile = att.reduce((a, x) => a + x.segments.length, 0);
+  const ko = videos.filter((x) => x.coupe === "erreur").length;
   $("#stats").textContent = `${faits} sur ${n} traitées · ${pl(clips.length, "clip")}`
-    + (enFile ? ` · ✂ découpe en cours (${enFile})` : "");
+    + (enFile ? ` · ✂ découpe en cours (${enFile})` : "") + (ko ? ` · ⚠️ ${pl(ko, "échec")} (« Déjà faites »)` : "");
   const nv = nouveaux().length;
   const txt = nv ? `Enregistrer ${pl(nv, "clip")}` : clips.length ? "Tout est déjà enregistré" : "Aucun clip pour l'instant";
   for (const b of [$("#envoi"), $("#finiEnvoi")]) { b.textContent = txt; b.disabled = !nv; }
@@ -110,6 +111,11 @@ function dessinerListe() {
     else if (x.statut === "rejete") nb = "écarté";
     d.innerHTML = `<span class="pt ${statut(x)}"></span><span class="nm"></span><span class="nb${x.statut === "fait" && x.coupe !== "ok" ? " coupe" : ""}">${nb}</span>`;
     d.querySelector(".nm").textContent = nomCourt(x);
+    if (x.coupe === "erreur") {
+      const r = document.createElement("button"); r.className = "reessai"; r.textContent = "Réessayer";
+      r.onclick = (ev) => { ev.stopPropagation(); x.coupe = "attente"; db.put("videos", x); toast(`${nomCourt(x)} : nouvelle découpe`, 1500); lancerFile(); };
+      d.append(r);
+    }
     d.onclick = () => { ouvrir(x); fermerListe(); };
     l.appendChild(d);
   });
@@ -295,14 +301,14 @@ function suppr(i) { segs.splice(i, 1); sel = Math.min(sel, segs.length - 1); des
 function trier() { const s = segs[sel]; segs.sort((p, q) => p[0] - q[0]); sel = segs.indexOf(s); }
 function ajouter(t) {
   if (!cur || !D()) return;
-  const l = Math.min(duree, D()); const s = [0, l]; placer(s, t);
+  const l = Math.min(duree, D()); const s = [0, l]; placer(s, t - l / 2);   // centré sur l'instant choisi
   segs.push(s); sel = segs.length - 1; trier(); dessiner();
   toast(`Clip ${sel + 1} ajouté : ${fr(s[0])} → ${fr(s[1])} s`, 1400);
 }
 function repartir(n) {
   const d = D(); if (!d) return;
-  const l = Math.min(duree, d); segs = [];
-  for (let i = 0; i < n; i++) { const a = n === 1 ? 0 : (d - l) * i / (n - 1); segs.push([r2(a), r2(a + l)]); }
+  const l = Math.min(duree, d), m = d - l > 2 ? 0.5 : 0, span = d - l - 2 * m; segs = [];
+  for (let i = 0; i < n; i++) { const a = m + (n === 1 ? span / 2 : span * i / (n - 1)); segs.push([r2(a), r2(a + l)]); }
   sel = 0; dessiner(); toast("Glisse chaque clip jaune pour l'ajuster", 2600);
 }
 
@@ -403,7 +409,7 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 // ---------------------------------------------------------------- découpe (ffmpeg.wasm, file d'attente)
-let ffmpeg = null, fileActive = false, journal = null;
+let ffmpeg = null, fileActive = false, journal = null, repos = 0;
 // cadence et taille de la vidéo source, lues dans le journal de ffmpeg (« Video: h264 … 1080x1920 … 30 fps »)
 function infosVideo(msg, info) {
   if (info.w || !/Video:/.test(msg)) return;
@@ -422,10 +428,15 @@ async function getFFmpeg() {
   ffmpeg = f;
   return f;
 }
+// une minute sans découpe : ffmpeg est libéré (mémoire de l'iPad), il se recharge à la découpe suivante
+function libererFFmpeg() {
+  clearTimeout(repos);
+  repos = setTimeout(() => { if (fileActive || !ffmpeg) return; try { ffmpeg.terminate(); } catch {} ffmpeg = null; }, 60000);
+}
 async function lancerFile() {
   dessinerListe();
   if (fileActive) return;
-  fileActive = true;
+  fileActive = true; clearTimeout(repos);
   try {
     for (;;) {
       if (remplace) return;
@@ -443,7 +454,7 @@ async function lancerFile() {
           // tags en tête du nom : voix-off les relit dans l'export DaVinci pour choisir les B-roll
           const nom = `${prefixe(x.tags || [])}${safe(x.author || "tiktok")}_${safe(x.id)}_clip${String(i + 1).padStart(2, "0")}.mp4`;
           const cmd = ["-ss", a.toFixed(3), "-i", input, "-t", (b - a).toFixed(3),
-            "-map", "0:v:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-map", "0:v:0", "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart"];
           cmd.push(...(x.son ? ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]));
           const code = await ff.exec([...cmd, nom]);
@@ -458,18 +469,20 @@ async function lancerFile() {
         await ff.deleteFile(input).catch(() => {});
         if (remplace) return; // un autre onglet a repris la main (il relance la découpe)
         if (x.coupe !== "encours") continue; // revalidée entre-temps : on recommence
+        for (const c of clips.filter((k) => k.videoId === x.id)) { await db.del("clips", c.key); if (c.url) URL.revokeObjectURL(c.url); }   // redécoupe : remplace
+        clips = clips.filter((k) => k.videoId !== x.id);
         for (const c of faits) { clips.push(c); await db.put("clips", c); }
         x.coupe = "ok";
       } catch (e) {
         console.error("[B-roll] découpe", e);
         x.coupe = "erreur";
-        toast(`⚠️ Découpe impossible pour ${nomCourt(x)}`, 4000);
+        toast(`⚠️ Découpe impossible pour ${nomCourt(x)} : « Réessayer » dans « Déjà faites »`, 5000);
       }
       await db.put("videos", x);
       dessinerListe();
       if ($("#panneau").hidden === false) dessinerPanneau();
     }
-  } finally { fileActive = false; dessinerListe(); }
+  } finally { fileActive = false; dessinerListe(); libererFFmpeg(); }
 }
 
 // ---------------------------------------------------------------- vers le Studio voix-off (Montage / Mes B-roll)
@@ -593,9 +606,10 @@ window.addEventListener("message", (e) => {
   const reply = (msg) => { try { e.source && e.source.postMessage(msg, e.origin); } catch {} };
   if (d.type === "tkb-ping") reply({ type: "tkb-ready" });
   else if (d.type === "tkb-status") {
-    const t = String(d.text || "");
-    $("#status").textContent = t;
-    toast(t, /⚠️/.test(t) ? 9000 : 2500);
+    const t = String(d.text || ""), st = $("#status");
+    st.textContent = t;
+    if (!/\d\s*%/.test(t)) toast(t, /⚠️/.test(t) ? 9000 : 2500);      // les « … 37 % » restent dans la ligne d'état
+    clearTimeout(st._t); if (/✓/.test(t)) st._t = setTimeout(() => { if (st.textContent === t) st.textContent = ""; }, 8000);
   }
   else if (d.type === "tkb-video") {
     const blob = d.buffer instanceof Blob ? d.buffer : new Blob([d.buffer], { type: "video/mp4" });

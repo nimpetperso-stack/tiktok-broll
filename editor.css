@@ -156,3 +156,4 @@ body{background:var(--bg)}
 #familles button i{font-style:normal;color:var(--acc);margin-left:3px}
 #tagChips{flex-wrap:wrap;overflow:visible}
 #rlist button.range{background:var(--pan3)}
+.it .reessai{min-height:36px;padding:0 10px;font-size:12px;flex:none;background:var(--acc);color:#fff;border-radius:9px}
