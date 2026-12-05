@@ -433,6 +433,17 @@ function libererFFmpeg() {
   clearTimeout(repos);
   repos = setTimeout(() => { if (fileActive || !ffmpeg) return; try { ffmpeg.terminate(); } catch {} ffmpeg = null; }, 60000);
 }
+// Vignette du clip pour la planche du Studio : l'image du milieu, 144×256, tirée de la vidéo déjà chargée dans ffmpeg
+const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+async function vignetteClip(ff, input, t) {
+  try {
+    const out = "vig.jpg";
+    const code = await ff.exec(["-ss", t.toFixed(3), "-i", input, "-frames:v", "1", "-vf", "scale=144:256:force_original_aspect_ratio=increase,crop=144:256", "-q:v", "7", "-y", out]);
+    if (code !== 0) return null;
+    const j = await ff.readFile(out); await ff.deleteFile(out).catch(() => {});
+    return j && j.length ? "data:image/jpeg;base64," + b64(j) : null;
+  } catch { return null; }
+}
 async function lancerFile() {
   dessinerListe();
   if (fileActive) return;
@@ -461,9 +472,10 @@ async function lancerFile() {
           if (code !== 0) throw new Error(`ffmpeg ${code}`);
           const data = await ff.readFile(nom);
           await ff.deleteFile(nom);
+          const vig = await vignetteClip(ff, input, (a + b) / 2);
           // infos pour le Studio voix-off (clip utilisable au montage sans réexporter le .drp)
           const meta = { dur: +(b - a).toFixed(3), fps: info.fps || 30, w: info.w || 0, h: info.h || 0 };
-          faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, meta, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
+          faits.push({ key: `${x.id}#${i + 1}`, videoId: x.id, n: i + 1, nom, meta, vig, blob: new Blob([data], { type: "video/mp4" }), enregistre: false });
         }
         journal = null;
         await ff.deleteFile(input).catch(() => {});
@@ -514,6 +526,16 @@ for (const a of document.querySelectorAll("a[data-studio]")) a.addEventListener(
   }
   a.href = lienStudio(a.dataset.studio);
   for (const c of clips) if (c.enregistre && c.meta && !c.envoye) { c.envoye = true; db.put("clips", c); }
+  let w = null; try { w = window.open(a.href, "_blank"); } catch {}
+  if (w) ev.preventDefault();                  // ouvert par window.open : le Studio peut nous parler (vignettes)
+});
+// Le Studio ouvert par « Monter » dit « prêt » : on lui envoie les vignettes des clips (nom du clip, et source)
+const STUDIO_ORIGIN = new URL(STUDIO).origin;
+window.addEventListener("message", (e) => {
+  if (e.origin !== STUDIO_ORIGIN || !e.data || e.data.type !== "vo-pret" || !e.source) return;
+  const v = {};
+  for (const c of clips) if (c.vig) { v[c.nom] = c.vig; const x = videos.find((y) => y.id === c.videoId); if (x) v["src:" + `${safe(x.author || "tiktok")}_${safe(x.id)}`] = v["src:" + `${safe(x.author || "tiktok")}_${safe(x.id)}`] || c.vig; }
+  try { e.source.postMessage({ type: "vo-vignettes", v }, e.origin); } catch {}
 });
 
 // ---------------------------------------------------------------- enregistrer les clips sur l'iPad
