@@ -7,7 +7,9 @@ Ce dépôt sert à sélectionner des vidéos TikTok, à les découper et à enre
 - Éditeur : https://nimpetperso-stack.github.io/tiktok-broll/editor.html
 - Classer et monter : dans le Studio Voix Off, https://voix-off-red.vercel.app/classer.html (l'ancienne adresse `classer.html` d'ici y renvoie avec les tags déjà posés).
 
-Après la découpe : « Enregistrer les clips » dans Fichiers › Sur mon iPad › DaVinci Resolve › DaVinci Resolve Media › B-roll final, puis « Monter avec ces clips → » : les clips et leurs tags partent dans le Montage du Studio (adresse `#tkb=…`), sans réexporter le `.drp`.
+Après la découpe : « Enregistrer les clips » dans Fichiers › Sur mon iPad › DaVinci Resolve › DaVinci Resolve Media › B-roll final, puis « Monter avec ces clips → » : le Studio s'ouvre dans un nouvel onglet (l'éditeur continue ses découpes) avec les clips, leurs tags et le sujet du jour (adresse `#tkb=…`), sans réexporter le `.drp`. L'éditeur prévient s'il reste des clips en découpe ou pas encore enregistrés. Un clip téléchargé à la main n'est compté enregistré qu'après « Rangé ✓ ».
+
+**Sujet du jour** (en haut de l'éditeur, ex. `balam`) : ajouté aux tags de chaque vidéo reçue, gardé jusqu'à ce qu'on le change ; il devient le thème du Montage et ses clips y passent devant. « = précédente » reprend les tags de la dernière vidéo validée. Les pastilles sont rangées par famille (Poisson, Leurre, Moment, Lieu, Style, Mes tags) et ne bougent plus.
 
 Tags : dans l'éditeur, les tags d'une vidéo sont mis en tête du nom de ses clips (`brochet-balam__auteur_id_clip01.mp4`). Pour les B-roll déjà faits, on les tague dans « Mes B-roll » du Studio.
 

@@ -26,8 +26,8 @@
     <button id="voirClips" class="ghost">Clips</button>
     <label class="ghost bouton" for="file">Importer</label>
     <button id="liberer" class="ghost">Libérer</button>
-    <a class="ghost bouton" data-studio="classer" href="https://voix-off-red.vercel.app/classer.html">Classer</a>
-    <a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter →</a>
+    <a class="ghost bouton" data-studio="classer" target="_blank" href="https://voix-off-red.vercel.app/classer.html">Classer</a>
+    <a class="acc bouton" data-studio="montage" target="_blank" href="https://voix-off-red.vercel.app/#montage">Monter →</a>
    </div>
    <input id="file" type="file" accept="video/mp4,video/*" multiple hidden>
   </div>
@@ -39,7 +39,7 @@
    <h2 id="finiTitre">Tout est découpé</h2>
    <p id="finiTxt">Sur TikTok, touche « Sélectionner » sur des vidéos puis « ✂️ Découper » : elles apparaîtront ici toutes seules.</p>
    <button id="finiEnvoi" class="acc">Enregistrer les clips</button>
-   <a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a>
+   <a class="acc bouton" data-studio="montage" target="_blank" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a>
    <button id="finiListe" class="ghost">Revoir les B-roll déjà faits</button>
   </div>
   <div id="haut">
@@ -51,7 +51,13 @@
    <div class="son" id="sonBtn" role="switch" aria-checked="false"><span>Garder le son</span><span class="inter" id="sonInt"></span></div>
   </div>
   <div id="tagsRang">
+   <div id="sujetRang">
+    <label for="sujet">Sujet du jour</label>
+    <input id="sujet" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="balam, brochet… ajouté à chaque vidéo">
+    <button id="commePrec" class="ghost" type="button">= précédente</button>
+   </div>
    <input id="tags" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Tags de cette vidéo : brochet balam attaque…">
+   <div id="familles" class="seg3"></div>
    <div id="tagChips"></div>
   </div>
 
@@ -85,8 +91,8 @@
 <div id="panneau" hidden>
  <div class="boite">
   <div class="boiteHaut"><h2>Clips</h2><button id="fermerPanneau" class="ghost" aria-label="Fermer">✕</button></div>
-  <p class="mut" id="panneauTxt">« Enregistrer les clips » → <b>Enregistrer dans Fichiers</b> → <b>Sur mon iPad › DaVinci Resolve › DaVinci Resolve Media › B-roll final</b>. Puis « Monter avec ces clips » : ils sont tout de suite dans ton Montage, avec leurs tags.</p>
-  <p><a class="acc bouton" data-studio="montage" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a></p>
+  <p class="mut" id="panneauTxt">« Enregistrer les clips » → <b>Enregistrer dans Fichiers</b> → <b>Sur mon iPad › DaVinci Resolve › DaVinci Resolve Media › B-roll final</b>. Puis « Monter avec ces clips » : le Studio s'ouvre dans un nouvel onglet, avec ces clips et leurs tags. Un clip téléchargé à la main : range-le dans B-roll final, puis touche « Rangé ✓ ».</p>
+  <p><a class="acc bouton" data-studio="montage" target="_blank" href="https://voix-off-red.vercel.app/#montage">Monter avec ces clips →</a></p>
   <ul id="rlist"></ul>
  </div>
 </div>

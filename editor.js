@@ -3,7 +3,7 @@
 //  - IndexedDB (vidéos reçues, clips, statuts), - vignettes générées dans le navigateur,
 //  - une file de découpe ffmpeg.wasm (coupe précise, ré-encodage H.264, sans son par défaut).
 import { FFmpeg } from "./vendor/ffmpeg/esm/index.js";
-import { parseTags, prefixe, vocab, retenir } from "./tags.js";
+import { parseTags, prefixe, vocab, retenir, GROUPES, VOCAB_DEFAUT } from "./tags.js";
 
 // ---------------------------------------------------------------- réglages
 const ALLOWED_ORIGINS = ["https://www.tiktok.com", "https://m.tiktok.com", "https://tiktok.com"];
@@ -133,21 +133,79 @@ $("#finiListe").onclick = () => {
 };
 
 // ---------------------------------------------------------------- tags de la vidéo (dans le nom des clips)
+// Sujet du jour : collé à chaque vidéo reçue (et à celles pas encore traitées), gardé jusqu'à ce qu'on le change.
+let sujet = parseTags(LS("sujet") || "");
+// Pastilles fixes, rangées par famille : elles ne bougent plus sous le doigt
+const ORDRE = ["Poisson", "Leurre", "Moment", "Lieu", "Style"];
+const FAMILLES = [...ORDRE.map((n) => GROUPES.find((g) => g[0] === n)).filter(Boolean), ...GROUPES.filter((g) => !ORDRE.includes(g[0]))];
+const mesTags = () => vocab().filter((t) => !VOCAB_DEFAUT.includes(t)).sort();
+let famille = LS("famille") || "Moment";
+const tagsDe = (nom) => (nom === "Mes tags" ? mesTags() : (FAMILLES.find((g) => g[0] === nom) || FAMILLES[0])[1]);
+// dernière vidéo validée avec des tags (pour « = précédente »)
+const precedente = () => videos.filter((y) => y !== cur && y.statut === "fait" && y.tags && y.tags.length).sort((a, b) => (b.valide || 0) - (a.valide || 0))[0];
+const memes = (a, b) => a.length === b.length && a.every((t) => b.includes(t));
+
+// Les boutons ne sont refaits que si la liste change : un appui qui fait perdre le focus au champ
+// (et relance l'affichage) touche toujours le bon bouton.
+let sigFam = "", sigChips = "";
 function afficherTags() {
   const t = (cur && cur.tags) || [];
   $("#tags").value = t.join(" ");
-  const box = $("#tagChips"); box.innerHTML = "";
-  for (const w of vocab().slice(0, 40)) {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = w; b.classList.toggle("on", t.includes(w));
-    b.onclick = () => {
-      if (!cur) return;
-      const cu = cur.tags || [];
-      cur.tags = cu.includes(w) ? cu.filter((y) => y !== w) : [...cu, w];
-      sauverTags();
-    };
-    box.append(b);
+  const noms = [...FAMILLES.map((g) => g[0]), ...(mesTags().length ? ["Mes tags"] : [])];
+  if (!noms.includes(famille)) famille = noms[0];
+  const fam = $("#familles");
+  if (sigFam !== noms.join()) {
+    sigFam = noms.join(); fam.innerHTML = "";
+    for (const nom of noms) {
+      const b = document.createElement("button"); b.type = "button"; b.dataset.nom = nom;
+      b.onclick = () => { famille = nom; LSset("famille", nom); afficherTags(); };
+      fam.append(b);
+    }
   }
+  for (const b of fam.children) {
+    const nom = b.dataset.nom, n = tagsDe(nom).filter((w) => t.includes(w)).length;
+    b.classList.toggle("on", nom === famille); b.textContent = nom;
+    if (n) { const i = document.createElement("i"); i.textContent = "·" + n; b.append(i); }
+  }
+  const box = $("#tagChips"), liste = tagsDe(famille);
+  if (sigChips !== liste.join()) {
+    sigChips = liste.join(); box.innerHTML = "";
+    for (const w of liste) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = w;
+      b.onclick = () => {
+        if (!cur) return;
+        const cu = cur.tags || [];
+        cur.tags = cu.includes(w) ? cu.filter((y) => y !== w) : [...cu, w];
+        sauverTags();
+      };
+      box.append(b);
+    }
+  }
+  for (const b of box.children) b.classList.toggle("on", t.includes(b.textContent));
+  const p = precedente(), cp = $("#commePrec");
+  cp.disabled = !cur || !p || memes(p.tags, t);
+  cp.title = p ? "Mêmes tags que " + nomCourt(p) + " : " + p.tags.join(" ") : "";
 }
+$("#commePrec").onclick = () => {
+  const p = precedente(); if (!cur || !p) return;
+  cur.tags = [...new Set([...sujet, ...p.tags])]; sauverTags();
+  toast("Tags : " + cur.tags.join(" "), 1600);
+};
+$("#sujet").value = sujet.join(" ");
+$("#sujet").addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") e.target.blur(); });
+$("#sujet").addEventListener("change", () => {
+  const avant = sujet;
+  sujet = parseTags($("#sujet").value); LSset("sujet", sujet.join(" ")); $("#sujet").value = sujet.join(" ");
+  if (sujet.length) retenir(sujet);
+  // vidéos pas encore traitées : l'ancien sujet est remplacé par le nouveau
+  for (const x of videos) if (!x.statut) {
+    x.tags = [...new Set([...(x.tags || []).filter((y) => !avant.includes(y)), ...sujet])];
+    x.sujet = sujet.join(" ");
+    db.put("videos", x);
+  }
+  afficherTags();
+  toast(sujet.length ? `Sujet « ${sujet.join(" ")} » ajouté à chaque vidéo` : "Plus de sujet du jour", 1800);
+});
 function sauverTags() {
   if (!cur) return;
   retenir(cur.tags || []);
@@ -256,6 +314,7 @@ async function enregistrer(st) {
   x.segments = st === "fait" ? segs.map((s) => s.slice()) : [];
   x.son = son;
   x.tags = parseTags($("#tags").value); retenir(x.tags);
+  x.valide = Date.now();
   // les anciens clips de cette vidéo sont remplacés
   for (const c of clips.filter((c) => c.videoId === x.id)) db.del("clips", c.key);
   clips = clips.filter((c) => c.videoId !== x.id);
@@ -417,14 +476,32 @@ async function lancerFile() {
 // Les clips enregistrés (dans DaVinci Resolve Media › B-roll final) et les tags de leurs vidéos partent dans l'adresse :
 // le Studio les ajoute à la bibliothèque du Montage sans réexporter le .drp.
 const STUDIO = "https://voix-off-red.vercel.app/";
+// s : sujet du jour (thème du Montage) ; 6e case d'un clip = 1 s'il vient d'une vidéo de ce sujet (passe devant au montage).
 function lienStudio(page) {
-  const c = clips.filter((k) => k.enregistre && k.meta).map((k) => [k.nom, k.meta.dur, k.meta.fps, k.meta.w, k.meta.h]);
+  const s = sujet.join(" "), du = new Set(videos.filter((x) => s && x.sujet === s).map((x) => x.id));
+  const c = clips.filter((k) => k.enregistre && k.meta).map((k) => [k.nom, k.meta.dur, k.meta.fps, k.meta.w, k.meta.h, du.has(k.videoId) ? 1 : 0]);
   const t = {};
   for (const x of videos) if (x.tags && x.tags.length) t[`${safe(x.author || "tiktok")}_${safe(x.id)}`] = x.tags;
-  const data = encodeURIComponent(JSON.stringify({ c, t }));
+  const data = encodeURIComponent(JSON.stringify({ c, t, s }));
   return page === "classer" ? `${STUDIO}classer.html#tkb=${data}` : `${STUDIO}#montage&tkb=${data}`;
 }
-for (const a of document.querySelectorAll("a[data-studio]")) a.addEventListener("click", () => { a.href = lienStudio(a.dataset.studio); });
+// Le Studio s'ouvre dans un nouvel onglet : l'éditeur continue ses découpes. On prévient s'il manque des clips.
+for (const a of document.querySelectorAll("a[data-studio]")) a.addEventListener("click", (ev) => {
+  if (a.dataset.studio === "montage") {
+    const enCours = videos.filter((x) => x.coupe === "attente" || x.coupe === "encours").reduce((n, x) => n + x.segments.length, 0);
+    const pasRanges = nouveaux().length, n = enCours + pasRanges;
+    if (n) {
+      const quoi = [enCours && `${pl(enCours, "clip")} encore en découpe`, pasRanges && `${pl(pasRanges, "clip")} pas encore enregistré${pasRanges > 1 ? "s" : ""} dans Fichiers`].filter(Boolean).join(" et ");
+      if (!confirm(`${quoi} : ${n > 1 ? "ils ne seront pas" : "il ne sera pas"} dans ce montage.\n\nOK : monter quand même\nAnnuler : ${enCours ? "attendre la fin de la découpe" : "les enregistrer d'abord"}`)) {
+        ev.preventDefault();
+        toast(enCours ? "La découpe continue : « Monter » dès qu'elle est finie" : `Touche « Enregistrer ${pl(pasRanges, "clip")} », puis « Monter »`, 3500);
+        return;
+      }
+    }
+  }
+  a.href = lienStudio(a.dataset.studio);
+  for (const c of clips) if (c.enregistre && c.meta && !c.envoye) { c.envoye = true; db.put("clips", c); }
+});
 
 // ---------------------------------------------------------------- enregistrer les clips sur l'iPad
 const fichier = (c) => new File([c.blob], c.nom, { type: "video/mp4" });
@@ -455,13 +532,17 @@ function dessinerPanneau() {
     const a = document.createElement("a");
     if (!c.url) c.url = URL.createObjectURL(c.blob);
     a.href = c.url; a.download = c.nom; a.textContent = "Télécharger";
-    a.onclick = () => setTimeout(() => marquer([c]), 500);
     li.innerHTML = `<span class="rn"></span><span class="rs">${(c.blob.size / 1e6).toFixed(1)} Mo</span>${c.enregistre ? '<span class="fait">✓</span>' : ""}`;
     li.querySelector(".rn").textContent = c.nom;
     li.append(a);
     if (peutPartager([fichier(c)])) {
       const b = document.createElement("button"); b.textContent = "Partager";
       b.onclick = () => navigator.share({ files: [fichier(c)] }).then(() => marquer([c])).catch(() => {});
+      li.append(b);
+    }
+    if (!c.enregistre) {                    // téléchargé à la main : rangé dans B-roll final ? on le dit soi-même
+      const b = document.createElement("button"); b.className = "range"; b.textContent = "Rangé ✓"; b.title = "Ce clip est dans DaVinci Resolve Media › B-roll final";
+      b.onclick = () => marquer([c]);
       li.append(b);
     }
     ul.append(li);
@@ -472,8 +553,10 @@ $("#liberer").onclick = async () => {
   const faites = videos.filter((x) => x.statut && x.coupe !== "attente" && x.coupe !== "encours");
   const garde = nouveaux().filter((c) => faites.some((x) => x.id === c.videoId)).length;
   if (!faites.length) return;
+  const pasMontes = clips.filter((c) => c.enregistre && !c.envoye && faites.some((x) => x.id === c.videoId)).length;
   if (!confirm(`Supprimer de l'éditeur ${pl(faites.length, "vidéo")} déjà traitée${faites.length > 1 ? "s" : ""} et leurs clips déjà enregistrés ?`
-    + (garde ? `\n(${pl(garde, "clip")} pas encore enregistré${garde > 1 ? "s sont gardés" : " est gardé"}.)` : ""))) return;
+    + (garde ? `\n(${pl(garde, "clip")} pas encore enregistré${garde > 1 ? "s sont gardés" : " est gardé"}.)` : "")
+    + (pasMontes ? `\n\n⚠️ ${pl(pasMontes, "clip")} enregistré${pasMontes > 1 ? "s n'ont" : " n'a"} pas encore été envoyé${pasMontes > 1 ? "s" : ""} au Montage. Touche d'abord « Monter → » : après, il faudrait réexporter le .drp pour ${pasMontes > 1 ? "les" : "le"} retrouver.` : ""))) return;
   for (const x of faites) {
     const restants = clips.filter((c) => c.videoId === x.id && !c.enregistre);
     for (const c of clips.filter((c) => c.videoId === x.id && c.enregistre)) { await db.del("clips", c.key); if (c.url) URL.revokeObjectURL(c.url); }
@@ -494,7 +577,8 @@ async function recevoir({ id, author, title, blob }) {
   id = String(id || "import_" + Date.now());
   let x = videos.find((y) => y.id === id);
   if (x) { if (!cur) ouvrir(x); toast(`${nomCourt(x)} est déjà dans la liste`); return x; }
-  x = { id, nom: title || `${author || "tiktok"}_${id}.mp4`, author: author || "", blob, ajout: Date.now(), statut: "", segments: [], son: false, coupe: "", bande: null };
+  x = { id, nom: title || `${author || "tiktok"}_${id}.mp4`, author: author || "", blob, ajout: Date.now(), statut: "", segments: [], son: false, coupe: "", bande: null,
+    tags: [...sujet], sujet: sujet.join(" ") };
   videos.push(x);
   exposer();
   await db.put("videos", x);

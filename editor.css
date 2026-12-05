@@ -146,3 +146,13 @@ body{background:var(--bg)}
 #tagChips{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
 #tagChips button{min-height:34px;padding:0 12px;font-size:13px;border-radius:17px;flex:none;background:var(--pan2)}
 #tagChips button.on{background:var(--acc);color:#fff}
+#sujetRang{display:flex;align-items:center;gap:8px}
+#sujetRang label{font-size:13px;color:var(--mut);flex:none}
+#sujet{font:inherit;font-weight:650;color:var(--seg);background:var(--pan2);border:1.5px solid var(--ligne);border-radius:12px;min-height:44px;padding:0 12px;flex:1;min-width:0;-webkit-user-select:text;user-select:text}
+#sujet:focus{outline:none;border-color:var(--seg)}
+#commePrec{min-height:44px;font-size:13px;padding:0 12px;flex:none}
+#familles{margin:0;overflow-x:auto}
+#familles button{min-height:36px;font-size:13px;flex:1 0 auto}
+#familles button i{font-style:normal;color:var(--acc);margin-left:3px}
+#tagChips{flex-wrap:wrap;overflow:visible}
+#rlist button.range{background:var(--pan3)}
