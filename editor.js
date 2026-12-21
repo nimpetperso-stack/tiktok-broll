@@ -81,7 +81,7 @@ const db = (() => {
       } catch (e) { console.warn("[B-roll] stockage indisponible", e); return []; }
     },
     put: (store, val) => {
-      const { blob, ...fiche } = val, k = cle(store, val);
+      const { blob, _relances, ...fiche } = val, k = cle(store, val);
       return enFile(async () => {
         if (blob && blob.size) await ranger(k, blob);
         await tx(fiches, store, "readwrite", (s) => s.put(fiche));
@@ -367,7 +367,7 @@ async function enregistrer(st) {
   const x = cur;
   x.statut = st;
   x.segments = st === "fait" ? segs.map((s) => s.slice()) : [];
-  x.son = son; x.duree = D();
+  x.son = son; x.duree = D() || x.duree || 0;
   x.tags = parseTags($("#tags").value); retenir(x.tags);
   x.valide = Date.now();
   // les anciens clips de cette vidéo sont remplacés
@@ -389,6 +389,21 @@ function majTemps() {
   if (finSeg !== null && v.currentTime >= finSeg) { v.pause(); finSeg = null; }
 }
 v.ontimeupdate = majTemps;
+// Le lecteur refuse le fichier : on le relance avec une copie en mémoire (2 essais), sinon on explique quoi faire
+v.addEventListener("error", async () => {
+  const x = cur; if (!x || !v.getAttribute("src")) return;
+  x._relances = (x._relances || 0) + 1;
+  let copie = null;
+  try { copie = new Blob([await x.blob.arrayBuffer()], { type: "video/mp4" }); } catch {}
+  if (cur !== x) return;
+  if (!copie || !copie.size) return toast(`⚠️ Safari a perdu le fichier de ${nomCourt(x)} : renvoie la vidéo depuis TikTok, elle se remettra toute seule`, 9000);
+  if (x._relances > 2) return toast(`⚠️ Lecture impossible pour ${nomCourt(x)} : recharge la page`, 6000);
+  if (urls.has(x.id)) URL.revokeObjectURL(urls.get(x.id));
+  urls.set(x.id, URL.createObjectURL(copie));
+  v.src = urlCourante = urls.get(x.id); v.playbackRate = vit;
+  v.play().catch(() => {});
+  if (!x.bande) afficherBande(x);
+});
 v.onloadedmetadata = () => { dessiner(); majTemps(); };
 const icoPlay = '<path d="M8 5v14l11-7z"/>', icoPause = '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>';
 v.onplay = v.onpause = () => { $("#icoLec").innerHTML = v.paused ? icoPlay : icoPause; $("#bigplay").classList.toggle("vis", v.paused); };
@@ -463,6 +478,7 @@ let detail = ""; const essais = new Set();
 let ffmpeg = null, fileActive = false, journal = null, repos = 0;
 // cadence et taille de la vidéo source, lues dans le journal de ffmpeg (« Video: h264 … 1080x1920 … 30 fps »)
 function infosVideo(msg, info) {
+  const du = msg.match(/Duration: (\d+):(\d+):([\d.]+)/); if (du && !info.duree) info.duree = +du[1] * 3600 + +du[2] * 60 + +du[3];
   if (info.w || !/Video:/.test(msg)) return;
   const t = msg.match(/ (\d{2,5})x(\d{2,5})[ ,\[]/), f = msg.match(/ ([\d.]+) fps/);
   const c = msg.match(/Video: (\w+)/); if (c) info.codec = c[1];
@@ -525,7 +541,7 @@ async function lancerFile() {
           cmd.push(...(x.son ? ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]));
           let code = 1;
           // vidéo entière déjà en H.264 ou HEVC (lus par l'iPad et DaVinci) : copie telle quelle (immédiat, sans perte), sinon conversion
-          if (pleine([a, b], x.duree) && ["h264", "hevc"].includes(info.codec)) {
+          if (pleine([a, b], x.duree || info.duree) && ["h264", "hevc"].includes(info.codec)) {
             code = await ff.exec(["-i", input, "-map", "0:v:0", ...(x.son ? ["-map", "0:a:0?"] : ["-an"]), "-c", "copy", ...(info.codec === "hevc" ? ["-tag:v", "hvc1"] : []), "-movflags", "+faststart", "-y", nom]);
           }
           if (code !== 0) code = await ff.exec([...cmd, "-y", nom]);
@@ -674,7 +690,9 @@ $("#liberer").onclick = async () => {
 };
 
 // ---------------------------------------------------------------- réception des vidéos
+let demarre; const pret = new Promise((ok) => { demarre = ok; });   // la liste enregistrée est relue
 async function recevoir({ id, author, title, blob }) {
+  await pret;
   id = String(id || "import_" + Date.now());
   let x = videos.find((y) => y.id === id);
   if (x && !(await lisible(x))) {              // fichier perdu : la vidéo renvoyée le remplace, clips et tags gardés
@@ -744,6 +762,7 @@ function exposer() { window.__tkb = { get videos() { return videos; }, get clips
   for (const c of cs) if (videos.some((x) => x.id === c.videoId)) clips.push(c);
   clips.sort((a, b) => (a.videoId === b.videoId ? a.n - b.n : 0));
   exposer();
+  demarre();
   if (!cur) { const p = videos.find((x) => !x.statut); p ? ouvrir(p) : afficherFini(); }
   if (videos.some((x) => x.coupe === "attente" || x.coupe === "encours")) lancerFile();
   window.__tkbReady = true;
