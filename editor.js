@@ -73,11 +73,13 @@ function toast(t, ms = 2200) { const e = $("#toast"); e.textContent = t; e.class
 
 // ---------------------------------------------------------------- réglages durée / son
 function majReglages() {
-  document.querySelectorAll("#duree button").forEach((b) => b.classList.toggle("on", parseFloat(b.dataset.d) === duree));
+  const tout = segs.length === 1 && pleine(segs[0], D());
+  document.querySelectorAll("#duree button").forEach((b) => b.classList.toggle("on", b.id === "entiere" ? tout : !tout && parseFloat(b.dataset.d) === duree));
   $("#sonInt").classList.toggle("on", son); $("#sonBtn").setAttribute("aria-checked", son);
 }
 majReglages();
-document.querySelectorAll("#duree button").forEach((b) => b.onclick = () => {
+document.querySelectorAll("#duree button[data-d]").forEach((b) => b.onclick = () => {
+  if (segs.length === 1 && pleine(segs[0], D())) { segs = []; sel = -1; dessiner(); }   // on quitte « Tout »
   duree = parseFloat(b.dataset.d); LSset("duree", duree); majReglages();
   toast(`Nouveaux clips : ${duree} s`, 1200);
 });
@@ -267,6 +269,7 @@ async function faireBande(src, n = 14) {
 
 // ---------------------------------------------------------------- clips sur la timeline
 function dessiner() {
+  majReglages();
   piste.querySelectorAll(".sg").forEach((e) => e.remove());
   const d = D() || 1;
   segs.forEach((s, i) => {
