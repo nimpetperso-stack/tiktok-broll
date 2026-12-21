@@ -279,8 +279,8 @@ function dessiner() {
   if (!segs.length) c.innerHTML = `<div class="astuce">Place la barre blanche sur un bon moment, puis touche « Clip ici ». Glisse un clip jaune du doigt pour le déplacer.</div>`;
   segs.forEach((s, i) => {
     const e = document.createElement("div"); e.className = "chip" + (i === sel ? " sel" : "");
-    e.innerHTML = `<span class="num">${i + 1}</span><span class="t">${fr(s[0])} → ${fr(s[1])} s</span>
-      <button data-a="g" aria-label="Plus tôt">−¼</button><button data-a="d" aria-label="Plus tard">+¼</button>
+    e.innerHTML = `<span class="num">${i + 1}</span><span class="t">${pleine(s, D()) ? `Toute la vidéo · ${fr(s[1])} s` : `${fr(s[0])} → ${fr(s[1])} s`}</span>
+      ${pleine(s, D()) ? "" : `<button data-a="g" aria-label="Plus tôt">−¼</button><button data-a="d" aria-label="Plus tard">+¼</button>`}
       <button data-a="p"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Revoir</button>
       <button data-a="x" aria-label="Supprimer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`;
     e.onclick = (ev) => {
@@ -305,6 +305,12 @@ function ajouter(t) {
   segs.push(s); sel = segs.length - 1; trier(); dessiner();
   toast(`Clip ${sel + 1} ajouté : ${fr(s[0])} → ${fr(s[1])} s`, 1400);
 }
+// un clip qui couvre toute la vidéo (d : durée de la vidéo)
+const pleine = (s, d) => d > 0 && s[0] <= 0.01 && s[1] >= d - 0.05;
+function toutGarder() {
+  if (!cur || !D()) return;
+  segs = [[0, r2(D())]]; sel = 0; dessiner(); toast("Toute la vidéo est gardée", 1400);
+}
 function repartir(n) {
   const d = D(); if (!d) return;
   const l = Math.min(duree, d), m = d - l > 2 ? 0.5 : 0, span = d - l - 2 * m; segs = [];
@@ -318,7 +324,7 @@ async function enregistrer(st) {
   const x = cur;
   x.statut = st;
   x.segments = st === "fait" ? segs.map((s) => s.slice()) : [];
-  x.son = son;
+  x.son = son; x.duree = D();
   x.tags = parseTags($("#tags").value); retenir(x.tags);
   x.valide = Date.now();
   // les anciens clips de cette vidéo sont remplacés
@@ -360,6 +366,7 @@ majMuet();
 $("#vitesse").onclick = () => { vit = vit === 1 ? 2 : vit === 2 ? 0.5 : 1; v.playbackRate = vit; $("#vitesse").textContent = "×" + fr(vit, vit === 0.5 ? 1 : 0); };
 $("#ajout").onclick = () => ajouter(v.currentTime);
 document.querySelectorAll(".rep button").forEach((b) => b.onclick = () => repartir(+b.dataset.n));
+$("#entiere").onclick = toutGarder;
 $("#valider").onclick = () => enregistrer("fait");
 $("#rejeter").onclick = () => enregistrer("rejete");
 
@@ -369,7 +376,7 @@ const tDe = (ev) => { const r = piste.getBoundingClientRect(); return Math.min(1
 piste.addEventListener("pointerdown", (ev) => {
   if (!D()) return;
   ev.preventDefault(); try { piste.setPointerCapture(ev.pointerId); } catch {}
-  const t = tDe(ev), i = segs.findIndex((s) => t >= s[0] && t <= s[1]);
+  const t = tDe(ev), i = segs.findIndex((s) => !pleine(s, D()) && t >= s[0] && t <= s[1]);   // vidéo entière : le doigt déplace la lecture
   finSeg = null; geste = { etaitEnLecture: !v.paused }; v.pause();
   if (i >= 0) { sel = i; geste.seg = segs[i]; geste.ecart = t - segs[i][0]; v.currentTime = segs[i][0]; dessiner(); }
   else { geste.seg = null; v.currentTime = t; }
@@ -414,6 +421,7 @@ let ffmpeg = null, fileActive = false, journal = null, repos = 0;
 function infosVideo(msg, info) {
   if (info.w || !/Video:/.test(msg)) return;
   const t = msg.match(/ (\d{2,5})x(\d{2,5})[ ,\[]/), f = msg.match(/ ([\d.]+) fps/);
+  const c = msg.match(/Video: (\w+)/); if (c) info.codec = c[1];
   if (t) { info.w = +t[1]; info.h = +t[2]; }
   if (f) info.fps = +f[1];
   const r = msg.match(/rotate[^\d-]*(-?\d+)|displaymatrix: rotation of (-?[\d.]+)/);
@@ -468,7 +476,13 @@ async function lancerFile() {
             "-map", "0:v:0", "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart"];
           cmd.push(...(x.son ? ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]));
-          const code = await ff.exec([...cmd, nom]);
+          let code = 1;
+          // vidéo entière déjà en H.264 : copie telle quelle (immédiat, sans perte), sinon conversion
+          if (pleine([a, b], x.duree)) {
+            code = await ff.exec(["-i", input, "-map", "0:v:0", ...(x.son ? ["-map", "0:a:0?"] : ["-an"]), "-c", "copy", "-movflags", "+faststart", "-y", nom]);
+            if (info.codec !== "h264") code = 1;
+          }
+          if (code !== 0) code = await ff.exec([...cmd, "-y", nom]);
           if (code !== 0) throw new Error(`ffmpeg ${code}`);
           const data = await ff.readFile(nom);
           await ff.deleteFile(nom);
