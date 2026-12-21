@@ -28,34 +28,74 @@ const pl = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 // ---------------------------------------------------------------- stockage (IndexedDB)
 // videos : {id, nom, author, blob, ajout, statut: ""|"fait"|"rejete", segments:[[a,b]], son, coupe: ""|"attente"|"encours"|"ok"|"erreur", bande, tags:[...]}
 // clips  : {key, videoId, n, nom, blob, enregistre}
+// Les fichiers (blob) vivent dans une base à part, écrits UNE seule fois : quand on réécrit une fiche qui contient
+// un blob relu d'IndexedDB, Safari peut perdre le fichier (lecteur à 0 s, découpe impossible).
 const db = (() => {
-  let p = null;
-  const open = () => p || (p = new Promise((ok, ko) => {
-    const r = indexedDB.open("tkb-broll", 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore("videos", { keyPath: "id" });
-      r.result.createObjectStore("clips", { keyPath: "key" });
-    };
+  const base = (nom, creer) => { let p = null; return () => p || (p = new Promise((ok, ko) => {
+    const r = indexedDB.open(nom, 1);
+    r.onupgradeneeded = () => creer(r.result);
     r.onsuccess = () => ok(r.result);
-    r.onerror = () => ko(r.error);
-  }));
-  const tx = async (store, mode, fn) => {
-    try {
-      const d = await open();
-      return await new Promise((ok, ko) => {
-        const t = d.transaction(store, mode), s = t.objectStore(store);
-        const res = fn(s);
-        t.oncomplete = () => ok(res && "result" in res ? res.result : undefined);
-        t.onerror = () => ko(t.error);
-      });
-    } catch (e) { console.warn("[B-roll] stockage indisponible", e); return undefined; }
+    r.onerror = () => { p = null; ko(r.error); };
+  })); };
+  const fiches = base("tkb-broll", (d) => { d.createObjectStore("videos", { keyPath: "id" }); d.createObjectStore("clips", { keyPath: "key" }); });
+  const fichiers = base("tkb-fichiers", (d) => d.createObjectStore("f"));
+  const tx = async (open, store, mode, fn) => {
+    const d = await open();
+    return new Promise((ok, ko) => {
+      const t = d.transaction(store, mode), res = fn(t.objectStore(store));
+      t.oncomplete = () => ok(res && "result" in res ? res.result : undefined);
+      t.onerror = t.onabort = () => ko(t.error);
+    });
   };
+  const cle = (store, val) => store + "/" + (store === "videos" ? val.id : val.key);
+  const ranges = new Map();                  // clé -> blob déjà rangé dans tkb-fichiers
+  const ranger = async (k, blob) => {
+    if (!blob || ranges.get(k) === blob) return;
+    await tx(fichiers, "f", "readwrite", (s) => s.put(blob, k));
+    ranges.set(k, blob);
+  };
+  // les écritures passent une par une, dans l'ordre demandé
+  let suite = Promise.resolve();
+  const enFile = (fn) => (suite = suite.then(fn).catch((e) => { console.warn("[B-roll] stockage indisponible", e); }));
   return {
-    all: (store) => tx(store, "readonly", (s) => s.getAll()).then((x) => x || []),
-    put: (store, val) => tx(store, "readwrite", (s) => s.put(val)),
-    del: (store, key) => tx(store, "readwrite", (s) => s.delete(key))
+    all: async (store) => {
+      try {
+        const l = (await tx(fiches, store, "readonly", (s) => s.getAll())) || [];
+        const bons = [];
+        for (const x of l) {
+          const k = cle(store, x);
+          try {
+            if (x.blob) {                    // ancien format : le fichier sort de la fiche
+              const { blob, ...fiche } = x;
+              const copie = new Blob([await blob.arrayBuffer()], { type: blob.type || "video/mp4" });
+              await tx(fichiers, "f", "readwrite", (s) => s.put(copie, k));
+              await tx(fiches, store, "readwrite", (s) => s.put(fiche));
+            }
+            const f = await tx(fichiers, "f", "readonly", (s) => s.get(k));
+            if (f) { x.blob = f; ranges.set(k, f); }
+          } catch (e) { console.warn("[B-roll] fichier illisible", k, e); }
+          if (!x.blob) x.blob = new Blob([]); // fichier perdu : la vidéo reste dans la liste, à renvoyer
+          bons.push(x);
+        }
+        return bons;
+      } catch (e) { console.warn("[B-roll] stockage indisponible", e); return []; }
+    },
+    put: (store, val) => {
+      const { blob, ...fiche } = val, k = cle(store, val);
+      return enFile(async () => {
+        if (blob && blob.size) await ranger(k, blob);
+        await tx(fiches, store, "readwrite", (s) => s.put(fiche));
+      });
+    },
+    del: (store, key) => enFile(async () => {
+      const k = store + "/" + key; ranges.delete(k);
+      await tx(fiches, store, "readwrite", (s) => s.delete(key));
+      await tx(fichiers, "f", "readwrite", (s) => s.delete(k));
+    })
   };
 })();
+// le fichier de cette vidéo se lit-il encore ?
+const lisible = async (x) => { try { return x.blob.size > 0 && (await x.blob.slice(0, 1024).arrayBuffer()).byteLength > 0; } catch { return false; } };
 
 // ---------------------------------------------------------------- état
 let videos = [];          // enregistrements vidéo (triés par ordre d'arrivée)
@@ -419,6 +459,7 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 // ---------------------------------------------------------------- découpe (ffmpeg.wasm, file d'attente)
+let detail = ""; const essais = new Set();
 let ffmpeg = null, fileActive = false, journal = null, repos = 0;
 // cadence et taille de la vidéo source, lues dans le journal de ffmpeg (« Video: h264 … 1080x1920 … 30 fps »)
 function infosVideo(msg, info) {
@@ -466,11 +507,14 @@ async function lancerFile() {
       if (!x) break;
       x.coupe = "encours"; dessinerListe();
       try {
+        if (!(await lisible(x))) throw new Error("perdu");
         const ff = await getFFmpeg();
         const input = "in_" + safe(x.id) + ".mp4";
         await ff.writeFile(input, new Uint8Array(await x.blob.arrayBuffer()));
         const faits = [], info = {};
-        journal = (m) => infosVideo(m, info);
+        journal = (m) => { infosVideo(m, info); if (/error|invalid|memory|abort/i.test(m)) detail = m; };
+        await ff.exec(["-i", input]).catch(() => {});      // lit seulement le format (codec, taille, cadence)
+        detail = "";
         for (let i = 0; i < x.segments.length; i++) {
           const [a, b] = x.segments[i];
           // tags en tête du nom : voix-off les relit dans l'export DaVinci pour choisir les B-roll
@@ -480,10 +524,9 @@ async function lancerFile() {
             "-movflags", "+faststart"];
           cmd.push(...(x.son ? ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]));
           let code = 1;
-          // vidéo entière déjà en H.264 : copie telle quelle (immédiat, sans perte), sinon conversion
-          if (pleine([a, b], x.duree)) {
-            code = await ff.exec(["-i", input, "-map", "0:v:0", ...(x.son ? ["-map", "0:a:0?"] : ["-an"]), "-c", "copy", "-movflags", "+faststart", "-y", nom]);
-            if (info.codec !== "h264") code = 1;
+          // vidéo entière déjà en H.264 ou HEVC (lus par l'iPad et DaVinci) : copie telle quelle (immédiat, sans perte), sinon conversion
+          if (pleine([a, b], x.duree) && ["h264", "hevc"].includes(info.codec)) {
+            code = await ff.exec(["-i", input, "-map", "0:v:0", ...(x.son ? ["-map", "0:a:0?"] : ["-an"]), "-c", "copy", ...(info.codec === "hevc" ? ["-tag:v", "hvc1"] : []), "-movflags", "+faststart", "-y", nom]);
           }
           if (code !== 0) code = await ff.exec([...cmd, "-y", nom]);
           if (code !== 0) throw new Error(`ffmpeg ${code}`);
@@ -501,11 +544,17 @@ async function lancerFile() {
         for (const c of clips.filter((k) => k.videoId === x.id)) { await db.del("clips", c.key); if (c.url) URL.revokeObjectURL(c.url); }   // redécoupe : remplace
         clips = clips.filter((k) => k.videoId !== x.id);
         for (const c of faits) { clips.push(c); await db.put("clips", c); }
-        x.coupe = "ok";
+        x.coupe = "ok"; essais.delete(x.id);
       } catch (e) {
-        console.error("[B-roll] découpe", e);
-        x.coupe = "erreur";
-        toast(`⚠️ Découpe impossible pour ${nomCourt(x)} : « Réessayer » dans « Déjà faites »`, 5000);
+        console.error("[B-roll] découpe", e, detail);
+        journal = null;
+        try { if (ffmpeg) ffmpeg.terminate(); } catch {} ffmpeg = null;   // après un plantage, on repart d'un moteur neuf
+        if (remplace) return;
+        const perdu = e && e.message === "perdu";
+        if (!perdu && !essais.has(x.id)) { essais.add(x.id); x.coupe = "attente"; continue; }   // un 2e essai automatique
+        essais.delete(x.id); x.coupe = "erreur";
+        toast(perdu ? `⚠️ Safari a perdu le fichier de ${nomCourt(x)} : renvoie la vidéo depuis TikTok, elle se remettra toute seule`
+          : `⚠️ Découpe impossible pour ${nomCourt(x)} (${String(detail || (e && e.message) || e).slice(0, 90)}) : « Réessayer » dans « Déjà faites »`, 9000);
       }
       await db.put("videos", x);
       dessinerListe();
@@ -628,6 +677,15 @@ $("#liberer").onclick = async () => {
 async function recevoir({ id, author, title, blob }) {
   id = String(id || "import_" + Date.now());
   let x = videos.find((y) => y.id === id);
+  if (x && !(await lisible(x))) {              // fichier perdu : la vidéo renvoyée le remplace, clips et tags gardés
+    x.blob = blob; x.bande = null;
+    if (urls.has(x.id)) { URL.revokeObjectURL(urls.get(x.id)); urls.delete(x.id); }
+    if (x.coupe === "erreur") x.coupe = "attente";
+    await db.put("videos", x);
+    if (!cur || cur === x) ouvrir(x);
+    toast(`${nomCourt(x)} : vidéo récupérée ✓`); lancerFile();
+    return x;
+  }
   if (x) { if (!cur) ouvrir(x); toast(`${nomCourt(x)} est déjà dans la liste`); return x; }
   x = { id, nom: title || `${author || "tiktok"}_${id}.mp4`, author: author || "", blob, ajout: Date.now(), statut: "", segments: [], son: false, coupe: "", bande: null,
     tags: [...sujet], sujet: sujet.join(" ") };
