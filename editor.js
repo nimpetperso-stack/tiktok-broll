@@ -16,7 +16,7 @@ const $ = (s) => document.querySelector(s);
 const v = $("#v"), piste = $("#piste"), tete = $("#tete");
 const LS = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const LSset = (k, x) => { try { localStorage.setItem(k, x); } catch {} };
-const DUREES = [2, 3, 4];
+const DUREES = [2, 3, 4, 6];
 let duree = parseFloat(LS("duree") || "2"); if (!DUREES.includes(duree)) duree = 2;
 let son = LS("son") === "1";
 const D = () => (isFinite(v.duration) ? v.duration : 0);
