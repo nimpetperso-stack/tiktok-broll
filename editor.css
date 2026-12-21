@@ -157,3 +157,6 @@ body{background:var(--bg)}
 #tagChips{flex-wrap:wrap;overflow:visible}
 #rlist button.range{background:var(--pan3)}
 .it .reessai{min-height:36px;padding:0 10px;font-size:12px;flex:none;background:var(--acc);color:#fff;border-radius:9px}
+/* « Tout » (vidéo entière) : tient sur la même ligne que « Clip ici » en iPad paysage */
+.rep #entiere{width:auto;padding:0 12px}
+@media (min-width:1000px){#ajout{min-width:0;flex:1 1 130px}}

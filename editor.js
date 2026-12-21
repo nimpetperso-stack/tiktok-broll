@@ -365,7 +365,7 @@ document.addEventListener("pointerdown", () => { if (ecoute && v.muted && cur) {
 majMuet();
 $("#vitesse").onclick = () => { vit = vit === 1 ? 2 : vit === 2 ? 0.5 : 1; v.playbackRate = vit; $("#vitesse").textContent = "×" + fr(vit, vit === 0.5 ? 1 : 0); };
 $("#ajout").onclick = () => ajouter(v.currentTime);
-document.querySelectorAll(".rep button").forEach((b) => b.onclick = () => repartir(+b.dataset.n));
+document.querySelectorAll(".rep button[data-n]").forEach((b) => b.onclick = () => repartir(+b.dataset.n));
 $("#entiere").onclick = toutGarder;
 $("#valider").onclick = () => enregistrer("fait");
 $("#rejeter").onclick = () => enregistrer("rejete");
